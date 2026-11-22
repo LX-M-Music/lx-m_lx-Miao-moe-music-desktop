@@ -310,7 +310,7 @@ node lx-plugin.cjs pack ../my-plugin
 
 Windows 上也可以把插件文件夹拖到 `pack.cmd`，把文件夹或 ZIP 拖到 `check.cmd`。工具包保留官方示例的源码、离线依赖和许可；四个示例的 ZIP 见 [development-examples](./plugins/development-examples/README.md)，可先解包再修改。`pack` 会排除 `.env`、`.npmrc` 等本地凭据文件，并对相同内容生成完全相同的 ZIP。
 
-维护者修改工具包源码或 `plugins/template` 后，运行 `npm run build:plugin-devkit` 重新生成 `lx-plugin.cjs`、模板和独立 ZIP；ZIP 位于 `.gitignore` 的忽略范围内，需在本地生成后另行分发。工具包的自动化验证为 `node --test tests/plugin-devkit.test.cjs`，真实导入测试为 `node --test tests/plugin-devkit.electron.test.cjs`。
+维护者修改工具包源码或 `plugins/template` 后，运行 `npm run build:plugin-devkit` 重新生成 `lx-plugin.cjs`、模板和独立 ZIP；ZIP 位于 `.gitignore` 的忽略范围内，需在本地生成后另行分发。工具包的自动化验证为 `node --test tests/plugin-devkit.test.cjs`，真实导入测试为 `node --test tests/plugin-devkit.electron.test.cjs`，后者需要先完成界面构建，并让 `npm run dev` 在另一个终端保持运行。
 
 ## 代码入口
 
