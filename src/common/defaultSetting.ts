@@ -79,6 +79,7 @@ const defaultSetting: LX.AppSetting = {
   'playDetail.style.fontWeight': 400,
   'playDetail.style.align': 'center',
   'playDetail.isDelayScroll': true,
+  'playDetail.isLyricFade': true,
 
   'miniPlayer.enable': false,
   'miniPlayer.showBorder': false,
@@ -113,6 +114,7 @@ const defaultSetting: LX.AppSetting = {
   'desktopLyric.isHoverHide': false,
   'desktopLyric.direction': 'horizontal',
   'desktopLyric.isSingleLine': false,
+  'desktopLyric.backgroundOpacity': 20,
   'desktopLyric.style.align': 'center',
   'desktopLyric.style.font': '',
   'desktopLyric.style.fontSize': 20,
@@ -127,6 +129,8 @@ const defaultSetting: LX.AppSetting = {
   'desktopLyric.style.isFontWeightFont': true,
   'desktopLyric.style.isFontWeightLine': true,
   'desktopLyric.style.isFontWeightExtended': true,
+
+  'plugin.useMirror': false,
 
   'list.isClickPlayList': false,
   'list.isShowSource': true,
@@ -221,7 +225,6 @@ const defaultSetting: LX.AppSetting = {
   'ui.animationSpeed': 1.0,
   'ui.ambientBackground': true,
   'ui.ambientBackgroundPlayDetailMask': true,
-  'ui.ambientBackgroundOnlyPlayDetail': false,
   'ui.ambientBackgroundAutoContrast': false,
   'ui.ambientBackgroundQuality': 'gentle',
   'ui.sidebar.width': 0,

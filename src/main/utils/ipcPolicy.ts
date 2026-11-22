@@ -108,6 +108,10 @@ checks.set('player_list_music_remove', shape({ listId: str, ids: strings }))
 checks.set('player_list_music_update_position', shape({ listId: str, position: finite, ids: strings }))
 checks.set('player_list_music_overwrite', shape({ listId: str, musicInfos: objects }))
 checks.set('player_list_music_check_exist', shape({ listId: str, musicInfoId: str }))
+add('player_', 'list_smart_get', empty)
+checks.set('player_list_smart_save', shape({ listId: str, rule: obj }))
+checks.set('player_list_smart_evaluate', shape({ rule: obj, listId: optional(str) }))
+checks.set('player_list_smart_refresh', shape({ listId: str }))
 add('dislike_', 'get_dislike_music_infos clear_dislike_music_infos', empty)
 add('dislike_', 'add_dislike_music_infos', objects)
 add('dislike_', 'overwrite_dislike_music_infos', v => typeof v === 'string')
@@ -144,7 +148,7 @@ export const assertIpcRequest = (event: SenderEvent, channel: string, params?: u
   let valid: boolean
   if (['common_set_app_setting', 'winMain_set_config', 'winLyric_set_config', 'winMiniPlayer_set_config'].includes(channel)) valid = settingCheck(params, owner.role)
   else if (channel.startsWith('optional_plugins:')) {
-    if ([PLUGIN_IPC.list, PLUGIN_IPC.refresh].includes(channel as any)) valid = empty(params) && rest.length === 0
+    if ([PLUGIN_IPC.list, PLUGIN_IPC.refresh, PLUGIN_IPC.scanDropIn].includes(channel as any)) valid = empty(params) && rest.length === 0
     else if (channel === PLUGIN_IPC.import) valid = obj(params) && rest.length === 0
     else valid = isPluginId(params) && (channel === PLUGIN_IPC.setEnabled ? rest.length === 1 && bool(rest[0]) : channel === PLUGIN_IPC.runtimeResult ? str(rest[0]) && optional(str)(rest[1]) && rest.length <= 2 : channel === PLUGIN_IPC.install ? optional(oneOf('zip', 'lxplugin'))(rest[0]) && rest.length <= 1 : channel === PLUGIN_IPC.export ? rest.length === 1 && obj(rest[0]) : rest.length === 0)
   } else valid = rest.length === 0 && (checks.get(channel) ?? obj)(params)

@@ -1,5 +1,5 @@
 import { type Artwork } from './artwork'
-import { artworkColor, compositeBackgrounds, controlRegions, createAdaptivePalette, createControlColors, mixColor, parseColor, rgb, stabilizeColor, type RGB } from './contrast'
+import { CONTROL_COLUMNS, CONTROL_ROWS, artworkColor, compositeBackgrounds, createAdaptivePalette, luminance, mixColor, parseColor, stabilizeColor, type RGB } from './contrast'
 import { createControlRegions } from './controlRegions'
 
 interface BackgroundFrame {
@@ -7,6 +7,7 @@ interface BackgroundFrame {
   to: Artwork | null
   mix: number
   opacity: number
+  done: boolean
 }
 
 // Owned by the shared background. No second renderer, cover request or timer.
@@ -19,6 +20,8 @@ export const createAdaptiveColors = (background: HTMLElement, themeChanged: () =
     values: Map<string, string>
     attribute: string | null
     darkText?: boolean
+    // Palette already decided for this cover and blend; reused until it changes.
+    latch?: { artwork: Artwork | null, key: string, darkText: boolean }
   }
   const scopes = new Map<HTMLElement, ColorScope>()
   const scopeFor = (element: HTMLElement) => {
@@ -33,7 +36,6 @@ export const createAdaptiveColors = (background: HTMLElement, themeChanged: () =
   let includeLibrary = true
   let lastSample = -Infinity
   let artwork: RGB | undefined
-  let regionColors: RGB[] = []
   let sampler: HTMLCanvasElement | undefined
   let context: CanvasRenderingContext2D | null = null
   const backgroundColors = () => {
@@ -60,11 +62,13 @@ export const createAdaptiveColors = (background: HTMLElement, themeChanged: () =
   const clear = () => {
     for (const scope of scopes.values()) clearScope(scope)
     artwork = undefined
-    regionColors = []
     lastSample = -Infinity
   }
   const themeObserver = new MutationObserver(() => {
     lastSample = -Infinity
+    // A new theme changes the surface the artwork is blended onto, so the latched
+    // palettes no longer describe the page.
+    for (const scope of scopes.values()) scope.latch = undefined
     // Keep the background's shading independent of the foreground palette.
     background.style.setProperty('--ambient-shade-color', backgroundColors().shade)
     // The renderer's gradient follows the theme even when adaptive controls
@@ -138,26 +142,71 @@ export const createAdaptiveColors = (background: HTMLElement, themeChanged: () =
       context.filter = 'none'
     }
     const currentArtwork = artwork = stabilizeColor(artwork, frame.opacity ? artworkColor(pixels) : [125, 125, 125], moving)
-    const regions = controlRegions(pixels, 24, 16)
-    regions.forEach((region, index) => {
-      regionColors[index] = stabilizeColor(regionColors[index], frame.opacity ? artworkColor(region) : currentArtwork, moving)
-    })
+    const averageLuminance = (colors: RGB[]) => colors.reduce((total, color) => total + luminance(color), 0) / colors.length
     // Both screens can be visible during expansion. Keep their own contrast
     // palettes instead of recoloring the fading screen to match the incoming one.
     const publish = (element: HTMLElement, surface: ReturnType<typeof parseColor>, targetOpacity: number) => {
       const opacity = frame.opacity * targetOpacity
       const scope = scopeFor(element)
-      const palette = createAdaptivePalette(compositeBackgrounds(pixels, surface, opacity), currentArtwork, scope.darkText)
+      // Prefer white over most coloured artwork: sample the reading area and only
+      // switch to dark text on genuinely bright panels.
+      const readingArea: RGB[] = []
+      for (let row = 2; row < 14; row += 1) {
+        for (let column = 12; column < 24; column += 1) readingArea.push(pixels[row * 24 + column])
+      }
+      const readingLuminance = averageLuminance(compositeBackgrounds(readingArea, surface, opacity))
+      // Decide the side once the cover has settled, then keep it: the live sample
+      // still moves while a cover fades, the two screens swap or the background
+      // drifts, and re-deciding from it flipped the whole sheet between white and
+      // black. Until the cover settles the blend is still changing, so follow it.
+      const source = frame.to ?? frame.from ?? null
+      const key = `${targetOpacity}|${surface.join(',')}`
+      const cached = scope.latch
+      let darkText
+      if (cached && cached.artwork === source && cached.key === key) {
+        darkText = cached.darkText
+      } else {
+        darkText = readingLuminance > 0.5
+        if (frame.done && frame.opacity >= 0.999) scope.latch = { artwork: source, key, darkText }
+      }
+      const palette = createAdaptivePalette(compositeBackgrounds(pixels, surface, opacity), currentArtwork, scope.darkText, darkText)
       scope.darkText = palette.darkText
       for (const [key, value] of Object.entries(palette.colors)) write(scope, key, value)
-      regions.forEach((region, index) => {
-        const colors = createControlColors(compositeBackgrounds(region, surface, opacity), regionColors[index], palette)
-        write(scope, `--ambient-zone-${index}-accent`, rgb(colors.accent))
-        write(scope, `--ambient-zone-${index}-lyric-accent`, rgb(colors.lyricAccent))
-        write(scope, `--ambient-zone-${index}-on-accent`, rgb(colors.onAccent))
-        write(scope, `--ambient-zone-${index}-text`, rgb(colors.text))
-        write(scope, `--ambient-zone-${index}-secondary`, rgb(colors.secondary))
-      })
+      // Lyrics share the controls' polarity so text and buttons always agree:
+      // pure white on dark covers, near-black on bright ones. The halo is the
+      // opposite tone so the glyphs keep an edge over busy artwork.
+      write(scope, '--lyric-text', palette.darkText ? 'rgb(12, 12, 12)' : 'rgb(255, 255, 255)')
+      write(scope, '--lyric-shadow', palette.darkText ? 'rgba(255, 255, 255, 0.6)' : 'rgba(0, 0, 0, 0.45)')
+      // Fixed two-tone palette selected by the cover: identical buttons, borders
+      // and lyrics on every screen, never a colour sampled behind the widget.
+      const controls = palette.darkText
+        ? { text: 'rgb(17, 17, 17)', secondary: 'rgba(17, 17, 17, 0.65)', accent: 'rgb(17, 17, 17)', onAccent: 'rgb(255, 255, 255)', border: 'rgba(17, 17, 17, 0.38)', hover: 'rgba(17, 17, 17, 0.08)', active: 'rgba(17, 17, 17, 0.14)' }
+        : { text: 'rgb(255, 255, 255)', secondary: 'rgba(255, 255, 255, 0.72)', accent: 'rgb(255, 255, 255)', onAccent: 'rgb(17, 17, 17)', border: 'rgba(255, 255, 255, 0.38)', hover: 'rgba(255, 255, 255, 0.12)', active: 'rgba(255, 255, 255, 0.18)' }
+      // Replace the sampled accent/text/border tokens with the fixed palette so
+      // every control and lyric matches.
+      const fixedKeys: Record<string, string[]> = {
+        accent: ['color-primary', 'color-accent', 'color-nav-font', 'color-primary-font', 'color-primary-font-hover', 'color-primary-font-active', 'color-button-font', 'color-button-font-selected', 'color-primary-dark-100', 'color-primary-dark-200', 'color-primary-dark-100-alpha-100', 'color-primary-dark-100-alpha-200', 'color-primary-dark-100-alpha-300', 'color-primary-light-100-alpha-300', 'color-primary-dark-500-alpha-500', 'color-badge-primary', 'color-badge-secondary', 'color-badge-tertiary'],
+        text: ['color-font', 'color-text', 'color-850', 'color-primary-light-400-alpha-200'],
+        secondary: ['color-font-label', 'color-text-muted', 'color-text-secondary', 'color-200', 'color-300', 'color-400', 'color-450', 'color-500', 'color-550', 'color-650', 'color-700'],
+        onAccent: ['color-000', 'adaptive-selection-text'],
+        border: ['color-border', 'color-primary-light-100-alpha-700', 'color-primary-light-200-alpha-700', 'color-primary-dark-200-alpha-700'],
+        hover: ['color-hover', 'color-button-background-hover', 'color-primary-background-hover', 'color-primary-light-100-alpha-100', 'color-primary-light-100-alpha-800', 'color-primary-light-300-alpha-700', 'color-primary-light-400-alpha-700', 'color-primary-dark-100-alpha-600', 'color-primary-light-500-alpha-700', 'color-primary-light-200-alpha-900'],
+        active: ['color-active', 'color-selected', 'color-button-background-active', 'color-button-background-selected', 'color-primary-background-active', 'color-primary-dark-100-alpha-700', 'color-primary-dark-200-alpha-600', 'color-primary-light-300-alpha-800', 'color-primary-light-100-alpha-400', 'color-primary-light-100-alpha-600', 'color-btn-hide', 'color-btn-min', 'color-btn-max', 'color-btn-close'],
+      }
+      for (const [kind, names] of Object.entries(fixedKeys)) {
+        for (const name of names) write(scope, `--${name}`, controls[kind as keyof typeof controls])
+      }
+      write(scope, 'adaptive-selection-background', controls.accent)
+      write(scope, '--ambient-lyric-accent', controls.text)
+      write(scope, '--focus-ring', `0 0 0 2px ${controls.accent.replace('rgb(', 'rgba(').replace(')', ', 0.75)')}`)
+      write(scope, '--color-list-header-border-bottom', `1px solid ${controls.border}`)
+      for (let index = 0; index < CONTROL_COLUMNS * CONTROL_ROWS; index += 1) {
+        write(scope, `--ambient-zone-${index}-accent`, controls.accent)
+        write(scope, `--ambient-zone-${index}-lyric-accent`, controls.text)
+        write(scope, `--ambient-zone-${index}-on-accent`, controls.onAccent)
+        write(scope, `--ambient-zone-${index}-text`, controls.text)
+        write(scope, `--ambient-zone-${index}-secondary`, controls.secondary)
+      }
       element.dataset.ambientControls = palette.darkText ? 'light' : 'dark'
     }
     if (includeLibrary) publish(root, base, backgroundColor.libraryOpacity)

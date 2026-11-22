@@ -1,6 +1,6 @@
 import { ref, computed, onMounted, onBeforeUnmount, watch, nextTick } from '@common/utils/vueTools'
 import { formatPlayTime2 } from '@common/utils/common'
-import { isMotionEnabled, scrollWithMotion, scrollWithSpring } from '@renderer/utils/motion'
+import { isMotionEnabled, scrollWithSpring } from '@renderer/utils/motion'
 import { play } from '@renderer/core/player/action'
 import { appSetting } from '@renderer/store/setting'
 
@@ -10,6 +10,8 @@ export default ({ isPlay, lyric, playProgress, musicInfo, isShowLyricProgressSet
   const isMsDown = ref(false)
   const isStopScroll = ref(false)
   const seekTime = ref(null)
+  // Row under the guide; the jump centres this row instead of the playing one.
+  const seekLine = ref(null)
   const timeStr = computed(() => seekTime.value == null ? '--:--' : formatPlayTime2(seekTime.value))
   const canSeek = computed(() => seekTime.value != null)
 
@@ -24,16 +26,28 @@ export default ({ isPlay, lyric, playProgress, musicInfo, isShowLyricProgressSet
   let seekFrame = null
   let resizeObserver
   let delayScrollTimeout
+  // Row a jump is settling on; see handleScrollLrc.
+  let jumpIndex = null
+  let jumpAt = 0
+  const JUMP_GUARD_MS = 600
 
   const handleSkipPlay = () => {
     // Recalculate on click as scrolling, resizing or lyric offsets may have changed.
     updateSeekTime()
     const time = seekTime.value
+    // The row the guide sits on, not the row that is still playing: the store only
+    // follows the seek on the next progress tick, and scrolling to the old row first
+    // made the sheet jump back before it caught up.
+    const index = seekLine.value
     if (time == null) return
     resetManualScroll()
+    if (index != null) {
+      jumpIndex = index
+      jumpAt = performance.now()
+    }
     window.app_event.setProgress(time)
     if (!isPlay.value) play()
-    nextTick(() => handleScrollLrc())
+    nextTick(() => handleScrollLrc(undefined, true, index == null ? undefined : index))
   }
   const handleSkipMouseEnter = () => {
     isSkipMouseEnter = true
@@ -56,11 +70,13 @@ export default ({ isPlay, lyric, playProgress, musicInfo, isShowLyricProgressSet
     const container = dom_lyric.value
     if (!isShowLyricProgressSetting.value || !isStopScroll.value || !musicInfo.id || !container || !dom_lines?.length || !lyric.lines.length) {
       seekTime.value = null
+      seekLine.value = null
       return
     }
     const rect = container.getBoundingClientRect()
     if (!rect.height) {
       seekTime.value = null
+      seekLine.value = null
       return
     }
     const center = rect.top + rect.height / 2
@@ -76,11 +92,13 @@ export default ({ isPlay, lyric, playProgress, musicInfo, isShowLyricProgressSet
     const lineTime = lyric.lines[low].time
     if (!Number.isFinite(lineTime)) {
       seekTime.value = null
+      seekLine.value = null
       return
     }
     const time = Math.max((lineTime - lyric.offset - lyric.tempOffset) / 1000, 0)
     const duration = playProgress.maxPlayTime
     seekTime.value = duration > 0 && Number.isFinite(duration) ? Math.min(time, duration) : time
+    seekLine.value = low
   }
   const setTime = () => {
     if (!isStopScroll.value) return
@@ -103,15 +121,28 @@ export default ({ isPlay, lyric, playProgress, musicInfo, isShowLyricProgressSet
     isSkipMouseEnter = false
     isSkipFocused = false
     seekTime.value = null
+    seekLine.value = null
+    jumpIndex = null
     if (seekFrame != null) window.cancelAnimationFrame(seekFrame)
     seekFrame = null
   }
 
-  const handleScrollLrc = (duration = 300) => {
+  // `index` lets a jump centre the row the guide was over before the store catches
+  // up with the seek; everything else follows the playing line. While a jump is
+  // still settling the engine keeps reporting the line that was playing, and a
+  // reflow in that window used to start a scroll to it, so every scroll keeps
+  // aiming at the jump row until the engine agrees.
+  const handleScrollLrc = (duration = 300, seeking = false, index) => {
     if (!dom_lines?.length || !dom_lyric.value?.clientHeight) return
     if (isSkipMouseEnter || isSkipFocused) return
     if (isStopScroll.value) return
-    let dom_p = dom_lines[lyric.line]
+    let focusLine = index ?? lyric.line
+    if (index == null && jumpIndex != null) {
+      if (lyric.line === jumpIndex || performance.now() - jumpAt > JUMP_GUARD_MS) jumpIndex = null
+      else focusLine = jumpIndex
+    }
+    const lineIndex = Math.max(0, Math.min(dom_lines.length - 1, focusLine))
+    const dom_p = dom_lines[lineIndex]
     cancelScrollFn?.()
     // Center the complete lyric group, including wrapped translations/romaji.
     // Scaling around the row's center keeps this anchor stable during zoom.
@@ -121,9 +152,12 @@ export default ({ isPlay, lyric, playProgress, musicInfo, isShowLyricProgressSet
       cancelScrollFn = null
       return
     }
-    cancelScrollFn = appSetting['playDetail.isZoomActiveLrc']
-      ? scrollWithMotion(dom_lyric.value, target)
-      : scrollWithSpring(dom_lyric.value, target)
+    // Dense lyrics get a stiffer spring than sparse ones, so fast songs and
+    // ballads both settle at the right pace.
+    const currentLine = lyric.lines[lineIndex]
+    const previousLine = lyric.lines[lineIndex - 1]
+    const interval = currentLine && previousLine ? currentLine.time - previousLine.time : undefined
+    cancelScrollFn = scrollWithSpring(dom_lyric.value, target, { interval, seeking })
   }
   const clearLyricScrollTimeout = () => {
     if (!timeout) return
@@ -217,7 +251,7 @@ export default ({ isPlay, lyric, playProgress, musicInfo, isShowLyricProgressSet
       if (lineOffset != null && currentLineDom && isStopScroll.value) {
         dom_lyric.value.scrollTop = currentLineDom.offsetTop - lineOffset
       } else {
-        handleScrollLrc()
+        handleScrollLrc(undefined, true)
       }
       isSetedLines = false
       setTime()

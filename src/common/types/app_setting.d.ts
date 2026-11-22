@@ -337,6 +337,11 @@ declare global {
        */
       'playDetail.isDelayScroll': boolean
 
+      /**
+       * 播放详情页-歌词是否随距离淡入淡出（关闭后整页歌词保持常亮）
+       */
+      'playDetail.isLyricFade': boolean
+
 
       /**
        * 是否启用桌面歌词
@@ -442,6 +447,11 @@ declare global {
       'desktopLyric.isSingleLine': boolean
 
       /**
+       * 桌面歌词背景不透明度，0-100，0 为完全透明
+       */
+      'desktopLyric.backgroundOpacity': number
+
+      /**
        * 歌词对齐方式
        */
       'desktopLyric.style.align': 'center' | 'left' | 'right'
@@ -510,6 +520,11 @@ declare global {
        * 是否加粗翻译、罗马音字体
        */
       'desktopLyric.style.isFontWeightExtended': boolean
+
+      /**
+       * 是否通过 GitHub 镜像源获取插件目录与安装包
+       */
+      'plugin.useMirror': boolean
 
       /**
        * 是否启用双击列表里的歌曲时自动切换到当前列表播放（仅对歌单、排行榜有效）
@@ -822,8 +837,6 @@ declare global {
       'ui.ambientBackground': boolean
       /** 在播放详情页的动态背景上显示黑色遮罩 */
       'ui.ambientBackgroundPlayDetailMask': boolean
-      /** 仅在播放详情页显示专辑封面动态背景 */
-      'ui.ambientBackgroundOnlyPlayDetail': boolean
       /** 根据动态背景调整按钮与选中文字的颜色 */
       'ui.ambientBackgroundAutoContrast': boolean
       'ui.ambientBackgroundQuality': 'static' | 'gentle' | 'full'
