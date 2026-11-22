@@ -135,7 +135,7 @@ flowchart LR
 - **动态商店：** 新插件、名称和介绍从线上目录读取；使用现有接口的插件可直接安装、更新，无需随每个插件升级主程序。
 - **保留配置：** 安装后可继续使用已有设置和预设；卸载会停止功能、移除文件，保留个人配置。
 - **离线使用：** 已安装的插件可离线使用。
-- **开发说明：** [官方插件的构建与发布](./plugins/README.md)。
+- **开发说明：** [官方插件的构建与发布](./plugins/README.md)、[独立开发工具包](#插件开发工具包lx-m-plugin-devkit)。
 
 ### 动画、歌词与播放设置
 
@@ -281,6 +281,36 @@ node --test tests/list-loading.electron.test.cjs
 - 歌单与封面缓存复用。
 
 </details>
+
+### 插件开发工具包（lx-m-plugin-devkit）
+
+插件商店中的插件可以用独立的工具包开发，不必修改主程序或下载本仓库。工具包是 [plugins/lx-m-plugin-devkit-1.0.0.zip](./plugins/lx-m-plugin-devkit-1.0.0.zip)，随本地发布一起提供，源码和完整说明位于 [developer-kit](./plugins/developer-kit/README.md)。
+
+| 项目 | 说明 |
+| --- | --- |
+| 使用要求 | 开发者需要 Node.js 22 或更新版本；工具已包含 ZIP 依赖，无需 `npm install` |
+| 包含内容 | `lx-plugin.cjs` 命令行、Vue / TypeScript 模板、接口类型、接口与格式文档、许可说明 |
+| 默认产物 | 源码 ZIP，即 `plugin.json` 加 `src/` 下的源码和资源，不是 `.lxplugin` 预编译包 |
+| 导入方式 | 设置 → 插件商店 → 导入插件，选择生成的 `.zip`，由内置编译器构建后加载，无需联网 |
+
+```bash
+# 在解压后的 developer-kit 目录内执行
+node lx-plugin.cjs init ../my-plugin
+node lx-plugin.cjs check ../my-plugin
+node lx-plugin.cjs pack ../my-plugin
+```
+
+| 命令 | 用途 |
+| --- | --- |
+| `init <新目录> [插件ID]` | 创建示例和编辑器配置，默认以文件夹名为 ID |
+| `check <目录或.zip>` | 校验入口、资源、路径和 ZIP 清单，不运行插件代码 |
+| `pack <目录> [输出.zip]` | 生成校验清单并打包，默认输出到目录旁的同名 ZIP |
+| `unpack <输入.zip> <新目录>` | 校验并解包，用于修改已有插件 |
+| `vendor <目录> [main|engine]` | 收集已安装的第三方依赖 |
+
+Windows 上也可以把插件文件夹拖到 `pack.cmd`，把文件夹或 ZIP 拖到 `check.cmd`。工具包保留官方示例的源码、离线依赖和许可；四个示例的 ZIP 见 [development-examples](./plugins/development-examples/README.md)，可先解包再修改。`pack` 会排除 `.env`、`.npmrc` 等本地凭据文件，并对相同内容生成完全相同的 ZIP。
+
+维护者修改工具包源码或 `plugins/template` 后，运行 `npm run build:plugin-devkit` 重新生成 `lx-plugin.cjs`、模板和独立 ZIP；ZIP 位于 `.gitignore` 的忽略范围内，需在本地生成后另行分发。工具包的自动化验证为 `node --test tests/plugin-devkit.test.cjs`，真实导入测试为 `node --test tests/plugin-devkit.electron.test.cjs`。
 
 ## 代码入口
 
