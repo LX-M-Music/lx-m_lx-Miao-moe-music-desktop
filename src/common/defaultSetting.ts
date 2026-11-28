@@ -242,10 +242,13 @@ const defaultSetting: LX.AppSetting = {
   'ui.settingSidebar.width': 0,
 
   // ===== 实验性功能 =====
+  'experimental.enable': false,
   'experimental.newHome': false,
+  /** 实验性：macOS 式标题栏（红绿灯风格 + 控制按钮位于左侧） */
+  'ui.macosTitleBar': false,
   'ui.windowControlsEnabled': true,
   'ui.windowControlStyle': 'default',
-  'ui.windowControlsIconMode': 'always',
+  'ui.windowControlsIconMode': 'hover',
 
   // ===== 播放增强 =====
   'player.gaplessPlayback': true,

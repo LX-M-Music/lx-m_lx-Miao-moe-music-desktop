@@ -43,8 +43,8 @@ dd(v-for="item in sources" :key="item.id" :data-setting-search="`setting__cookie
       base-btn.btn(min :disabled="loginMode(item.id) === 'browser'" @click="handleLogin(item, 'browser')") {{ loginMode(item.id) === 'browser' ? $t('setting__cookie_login_running') : $t('home2__login_browser') }}
       base-btn.btn(min :disabled="testStates[item.id]?.busy || loginBusy(item.id) || syncing" @click="handleTestPlaylists(item.id)") {{ testStates[item.id]?.busy ? $t('setting__cookie_test_running') : $t('setting__cookie_test') }}
       base-btn.btn(min :disabled="loginBusy(item.id)" @click="handleClear(item.id)") {{ $t('setting__cookie_clear') }}
-      span(v-if="appSetting[item.settingKey]" :style="{ color: isValid(item.id) ? 'var(--color-primary)' : 'var(--color-font-label)', fontSize: '12px' }")
-        | {{ isValid(item.id) ? $t('setting__cookie_status_valid') : $t('setting__cookie_status_invalid') }}
+      span(v-if="appSetting[item.settingKey]" :style="{ color: cookieStateColor(item.id), fontSize: '12px' }")
+        | {{ cookieStateText(item.id) }}
       span(v-if="loginTip(item.id)" :style="{ color: loginError(item.id) ? 'var(--color-font-label)' : 'var(--color-primary)', fontSize: '12px' }") {{ loginTip(item.id) }}
     p(v-if="testStates[item.id]?.tip" role="status" :style="{ color: testStates[item.id].error ? 'var(--color-font-label)' : 'var(--color-primary)', fontSize: '12px' }") {{ testStates[item.id].tip }}
 
@@ -52,7 +52,7 @@ dd(v-for="item in sources" :key="item.id" :data-setting-search="`setting__cookie
 
 <script>
 import { formatError } from '@common/utils/errorMessage'
-import { reactive, ref } from '@common/utils/vueTools'
+import { reactive, ref, onMounted, onBeforeUnmount } from '@common/utils/vueTools'
 import { useI18n } from '@renderer/plugins/i18n'
 import { appSetting, updateSetting } from '@renderer/store/setting'
 import {
@@ -61,7 +61,7 @@ import {
 } from '@renderer/utils/cookieManager'
 import { checkCookiePlaylists, syncAllPlaylists, syncCookiePlaylists } from '@renderer/utils/cookieSync'
 import { clearPlatformLoginState, loginPlatform, platformLoginStates } from '@renderer/store/platformLogin'
-import { refreshLoginStatus } from '@renderer/store/loginStatus'
+import { accountStatus, checkAccount, refreshLoginStatus } from '@renderer/store/loginStatus'
 
 export default {
   name: 'SettingCookie',
@@ -77,6 +77,48 @@ export default {
     ]
 
     const isValid = (id) => isCookieValid(id)
+
+    // 真实有效性状态（对齐 LX-X 手机版）：调用平台接口实测，结果按 Cookie 指纹缓存在 accountStatus
+    const cookieStateText = (id) => {
+      const status = accountStatus[id]?.status
+      switch (status) {
+        case 'checking': return t('setting__cookie_status_checking')
+        case 'valid': return t('setting__cookie_status_valid')
+        case 'expired': return t('setting__cookie_status_expired')
+        case 'invalid': return t('setting__cookie_status_invalid')
+        case 'error': return t('setting__cookie_status_error')
+        // unchecked：尚未实测，先按字段级启发式显示
+        default: return isValid(id) ? t('setting__cookie_status_valid') : t('setting__cookie_status_invalid')
+      }
+    }
+    const cookieStateColor = (id) => {
+      const status = accountStatus[id]?.status
+      if (status == 'valid' || status == 'checking') return 'var(--color-primary)'
+      if (status == 'expired' || status == 'invalid') return 'var(--color-warning)'
+      return 'var(--color-font-label)'
+    }
+
+    // Cookie 变化后去抖实测
+    const checkTimers = new Map()
+    const scheduleCheck = (id) => {
+      const timer = checkTimers.get(id)
+      if (timer) clearTimeout(timer)
+      checkTimers.set(id, setTimeout(() => {
+        checkTimers.delete(id)
+        void checkAccount(id, true)
+      }, 800))
+    }
+    onMounted(() => {
+      refreshLoginStatus()
+      for (const item of sources) {
+        if (appSetting[item.settingKey]?.trim()) void checkAccount(item.id)
+      }
+    })
+    onBeforeUnmount(() => {
+      for (const timer of checkTimers.values()) clearTimeout(timer)
+      checkTimers.clear()
+    })
+
     const testStates = reactive({})
     const resetTest = (id) => {
       testStates[id] = { busy: false, tip: '', error: false }
@@ -88,6 +130,8 @@ export default {
       const cookie = appSetting[`cookie.${id}`]
       try {
         const result = await checkCookiePlaylists(id)
+        // 同步真实状态缓存，状态文字与测试结果保持一致
+        void checkAccount(id, true)
         if (testStates[id] !== state || appSetting[`cookie.${id}`] !== cookie) return
         const message = t(`setting__cookie_test_${result.status}`, { count: String(result.listCount) })
         const failure = result.status === 'failed' && result.message
@@ -122,6 +166,7 @@ export default {
       clearPlatformLoginState(id)
       resetTest(id)
       saveCookie(item.settingKey, value)
+      scheduleCheck(id)
     }
 
     const handleClear = async(id) => {
@@ -132,11 +177,17 @@ export default {
         clearTimeout(timer)
         cookieSaveTimers.delete(item.settingKey)
       }
+      const checkTimer = checkTimers.get(id)
+      if (checkTimer) {
+        clearTimeout(checkTimer)
+        checkTimers.delete(id)
+      }
       appSetting[item.settingKey] = ''
       clearPlatformLoginState(id)
       resetTest(id)
       await updateSetting({ [item.settingKey]: '' })
       refreshLoginStatus()
+      void checkAccount(id)
     }
 
     const loginMode = (id) => platformLoginStates[id]?.mode
@@ -155,6 +206,8 @@ export default {
         const loginResult = await loginPlatform(item.id, mode)
         if (!loginResult) return
         resetTest(item.id)
+        // 登录成功后立即实测新 Cookie
+        void checkAccount(item.id, true)
 
         syncing.value = true
         syncTip.value = ''
@@ -226,6 +279,8 @@ export default {
       updateSetting,
       sources,
       isValid,
+      cookieStateText,
+      cookieStateColor,
       testStates,
       handleTestPlaylists,
       handleCookieChange,

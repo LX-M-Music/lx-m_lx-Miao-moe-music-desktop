@@ -5,10 +5,10 @@
       <p :class="$style.desc">{{ $t('home2__login_desc') }}</p>
       <ul :class="$style.list">
         <li v-for="item in items" :key="item.source" :class="$style.item">
-          <span :class="$style.dot" :data-state="loginStatus[item.source]" />
+          <span :class="$style.dot" :data-state="displayState(item.source)" />
           <div :class="$style.info">
             <strong>{{ item.name }}</strong>
-            <span :class="$style.stateText">{{ $t('home2__state_' + loginStatus[item.source]) }}</span>
+            <span :class="$style.stateText">{{ $t('home2__state_' + displayState(item.source)) }}</span>
           </div>
           <div :class="$style.actions">
             <base-btn :class="$style.btn" min :disabled="!!platformLoginStates[item.source]?.mode" @click="handleLogin(item.source, 'embedded')">
@@ -25,8 +25,9 @@
 </template>
 
 <script setup lang="ts">
+import { watch } from 'vue'
 import { COOKIE_SOURCES, SOURCE_NAME, type CookieSource } from '@renderer/utils/cookieManager'
-import { clearCookie, loginStatus } from '@renderer/store/loginStatus'
+import { clearCookie, loginStatus, accountStatus, checkAccount, checkAllAccounts } from '@renderer/store/loginStatus'
 import { clearPlatformLoginState, loginPlatform, platformLoginStates, type PlatformLoginMode } from '@renderer/store/platformLogin'
 import { syncCookiePlaylists } from '@renderer/utils/cookieSync'
 import showToast from '@renderer/plugins/Toast'
@@ -34,6 +35,18 @@ import showToast from '@renderer/plugins/Toast'
 const props = defineProps<{
   show: boolean
 }>()
+
+// 展示状态：优先真实校验结果（checking/valid/expired/error），未实测时回退到字段级启发式结果
+const displayState = (source: CookieSource): string => {
+  const status = accountStatus[source]?.status
+  if (status == 'checking' || status == 'valid' || status == 'expired' || status == 'error') return status
+  return loginStatus[source]
+}
+
+// 打开弹窗时自动实测所有已保存 Cookie 的有效性
+watch(() => props.show, (show) => {
+  if (show) void checkAllAccounts()
+})
 
 const emit = defineEmits<{
   (event: 'close'): void
@@ -55,6 +68,8 @@ const handleLogin = async(source: CookieSource, mode: PlatformLoginMode) => {
     if (!result) return
     emit('changed', source)
     handleClose()
+    // 登录成功后立即实测新 Cookie（对齐手机版：登录后状态即为真实校验结果）
+    void checkAccount(source, true)
     // 登录成功后立即同步该平台收藏歌单（沿用 Cookie 同步链路），结果仅提示
     void syncCookiePlaylists(source, result.playlists).then(result => {
       if (result.synced) showToast(window.i18n.t('home2__import_synced', { n: String(result.count) }))
@@ -70,6 +85,7 @@ const handleClear = async(source: CookieSource) => {
   await clearCookie(source)
   clearPlatformLoginState(source)
   emit('changed', source)
+  void checkAccount(source)
 }
 </script>
 
@@ -115,6 +131,21 @@ const handleClear = async(source: CookieSource) => {
   &[data-state='invalid'] {
     background-color: var(--color-warning);
   }
+  &[data-state='expired'] {
+    background-color: var(--color-warning);
+  }
+  &[data-state='checking'] {
+    background-color: var(--color-primary);
+    animation: dot-blink 1s ease-in-out infinite;
+  }
+  &[data-state='error'] {
+    background-color: var(--color-font-label);
+  }
+}
+
+@keyframes dot-blink {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.35; }
 }
 .info {
   flex: auto;

@@ -1,6 +1,6 @@
 <template>
   <div ref="dom_aside" :class="[$style.aside, { [$style.fullscreen]: isFullscreen, [$style.resizing]: resizing }]" :style="sidebarStyle" tabindex="-1" @contextmenu="openMenu">
-    <ControlBtns v-if="appSetting['common.controlBtnPosition'] == 'left'" />
+    <ControlBtns v-if="controlBtnPosition == 'left'" />
     <div v-else :class="$style.logo">LX-M</div>
     <NavBar @dragging="handleDragging" />
     <div :class="$style.blankArea" data-sidebar-empty />
@@ -18,12 +18,14 @@
 import { ref } from '@common/utils/vueTools'
 import { SIDEBAR_MIN_WIDTH } from '@common/sidebar'
 import { isFullscreen } from '@renderer/store'
-import { appSetting } from '@renderer/store/setting'
 
 import ControlBtns from './ControlBtns.vue'
 import NavBar from './NavBar.vue'
 import ContextMenu from './ContextMenu.vue'
 import useResize from './useResize'
+import { useWindowControls } from '../useWindowControls'
+
+const { controlBtnPosition } = useWindowControls()
 
 const dom_aside = ref<HTMLElement>()
 const menuVisible = ref(false)

@@ -126,9 +126,10 @@ onBeforeUnmount(() => {
   }
 }
 
-// 红绿灯（macOS）风格
+// 红绿灯（macOS）风格：圆点任何状态下均为彩色，无灰色；图标使用圆点色系深色调
 .traffic {
   .btn {
+    color: rgba(0, 0, 0, .55);
     &.min {
       background-color: #febc2e;
       &:hover {
@@ -151,12 +152,18 @@ onBeforeUnmount(() => {
 }
 
 .controlBtniIcon {
-  opacity: 0;
+  // default 风格：图标常亮（没有纯色态）
+  opacity: 1;
   transition: opacity 0.2s ease-in-out;
 }
 
-// 图标常亮模式
-.iconAlways .controlBtniIcon {
+// 红绿灯风格：未悬停仅纯色圆点，悬停按钮组（或键盘聚焦）时显示图标
+.traffic .controlBtniIcon {
+  opacity: 0;
+}
+
+// 图标常亮模式（红绿灯风格）
+.traffic.iconAlways .controlBtniIcon {
   opacity: 1;
 }
 

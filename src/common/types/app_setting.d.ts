@@ -857,6 +857,10 @@ declare global {
       'experimental.newHome': boolean
       /** 启用自定义窗口控制按钮风格，关闭后使用默认样式 */
       'ui.windowControlsEnabled': boolean
+      /** 实验性：实验性功能总开关（开启后显示各实验性选项） */
+      'experimental.enable': boolean
+      /** 实验性：macOS 式标题栏（红绿灯风格 + 控制按钮位于左侧） */
+      'ui.macosTitleBar': boolean
       /** 自定义窗口控制按钮风格：default 中性灰 / traffic 红绿灯 */
       'ui.windowControlStyle': 'default' | 'traffic'
       /** 窗口控制按钮图标显示：always 常亮 / hover 悬停显示 */

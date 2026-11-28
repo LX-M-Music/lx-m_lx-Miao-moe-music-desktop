@@ -179,9 +179,16 @@ const fullscreenExit = () => {
     }
   }
 
-  // 红绿灯（macOS）风格
+  // 红绿灯（macOS）风格：任何状态下圆点均为彩色（无灰色），图标为圆点色系深色调
   .controBtn.traffic {
     button {
+      color: rgba(0, 0, 0, .55);
+      &.hide {
+        background-color: #febc2e;
+        &:hover {
+          background-color: #ffc94d;
+        }
+      }
       &.min, &.fullscreenExit {
         background-color: #febc2e;
         &:hover {
@@ -203,13 +210,21 @@ const fullscreenExit = () => {
     }
   }
 
-  .controBtn.iconAlways .controBtnIcon {
+  .controBtnIcon {
+    // default 风格：图标常亮（没有纯色态）
     opacity: 1;
+    transition: opacity 0.2s ease-in-out;
   }
 
-  .controBtnIcon {
+  // 红绿灯风格：未悬停仅纯色圆点，悬停按钮组（或键盘聚焦）时显示图标
+  .controBtn.traffic .controBtnIcon {
     opacity: 0;
-    transition: opacity 0.2s ease-in-out;
+  }
+
+  .controBtn.traffic.iconAlways .controBtnIcon,
+  .controBtn.traffic.hover .controBtnIcon,
+  .controBtn.traffic:focus-within .controBtnIcon {
+    opacity: 1;
   }
 }
 

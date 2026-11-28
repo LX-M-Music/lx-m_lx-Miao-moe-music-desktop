@@ -122,19 +122,6 @@ dd
           )
 
 dd
-  h3#advanced_experimental {{ $t('setting__advanced_experimental') }}
-  p.p.gap-top(style="color: var(--color-500); font-size: 12px; line-height: 1.6;")
-    | {{ $t('setting__advanced_experimental_tip') }}
-  .gap-top
-    base-checkbox(
-      id="setting_advanced_experimental_new_home"
-      :model-value="appSetting['experimental.newHome']"
-      :label="$t('setting__advanced_experimental_new_home')"
-      @update:model-value="updateSetting({ 'experimental.newHome': $event })"
-    )
-    svg-icon.help-icon(name="help-circle-outline" :aria-label="$t('setting__advanced_experimental_new_home_tip')")
-
-dd
   h3#advanced_window_controls {{ $t('setting__advanced_window_controls') }}
   .gap-top
     base-checkbox(
@@ -144,6 +131,8 @@ dd
       @update:model-value="updateSetting({ 'ui.windowControlsEnabled': $event })"
     )
     svg-icon.help-icon(name="help-circle-outline" :aria-label="$t('setting__advanced_window_controls_enabled_tip')")
+  p.p.gap-top(style="color: var(--color-500); font-size: 12px; line-height: 1.6;")
+    | {{ $t('setting__advanced_window_controls_tip') }}
   common-setting-reveal(:show="isCustomStyle" depends="setting_advanced_window_controls_enabled")
     div.setting-options.gap-top
       base-checkbox(
@@ -166,6 +155,8 @@ dd
           span.pv-icon −
         span.pv-dot.pv-max
           span.pv-icon □
+    p.p.gap-top(v-if="isMacosTitleBar" role="note" style="color: var(--color-500); font-size: 12px; line-height: 1.6;")
+      | {{ $t('setting__advanced_window_controls_override_hint') }}
 
 </template>
 
@@ -177,7 +168,7 @@ import { useWindowControls } from '@renderer/components/layout/useWindowControls
 export default {
   name: 'SettingAdvanced',
   setup() {
-    const { isCustomStyle, isTrafficStyle, isIconAlways } = useWindowControls()
+    const { isCustomStyle, isTrafficStyle, isIconAlways, isMacosTitleBar } = useWindowControls()
     const gaplessValue = ref(appSetting['player.gaplessPlayback'])
     let pendingSaves = 0
     let saveQueue = Promise.resolve()
@@ -215,6 +206,7 @@ export default {
       isCustomStyle,
       isTrafficStyle,
       isIconAlways,
+      isMacosTitleBar,
     }
   },
 }

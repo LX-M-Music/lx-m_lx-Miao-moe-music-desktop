@@ -1,16 +1,18 @@
 <template>
-  <div :class="[$style.toolbar, { [$style.fullscreen]: isFullscreen }, appSetting['common.controlBtnPosition'] == 'left' ? $style.controlBtnLeft : $style.controlBtnRight]">
+  <div :class="[$style.toolbar, { [$style.fullscreen]: isFullscreen }, controlBtnPosition == 'left' ? $style.controlBtnLeft : $style.controlBtnRight]">
     <SearchInput />
-    <div v-if="appSetting['common.controlBtnPosition'] == 'left'" :class="$style.logo">LX-M</div>
+    <div v-if="controlBtnPosition == 'left'" :class="$style.logo">LX-M</div>
     <ControlBtns v-else />
   </div>
 </template>
 
 <script setup>
 import { isFullscreen } from '@renderer/store'
-import { appSetting } from '@renderer/store/setting'
 import ControlBtns from './ControlBtns.vue'
 import SearchInput from './SearchInput.vue'
+import { useWindowControls } from '../useWindowControls'
+
+const { controlBtnPosition } = useWindowControls()
 
 </script>
 

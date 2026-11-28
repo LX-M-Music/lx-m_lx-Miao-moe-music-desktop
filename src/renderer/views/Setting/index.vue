@@ -111,6 +111,7 @@ import SettingHotKey from './components/SettingHotKey.vue'
 import SettingNetwork from './components/SettingNetwork.vue'
 import SettingCookie from './components/SettingCookie.vue'
 import SettingAdvanced from './components/SettingAdvanced.vue'
+import SettingExperimental from './components/SettingExperimental.vue'
 import SettingBackup from './components/SettingBackup.vue'
 import SettingOther from './components/SettingOther.vue'
 import SettingUpdate from './components/SettingUpdate.vue'
@@ -134,6 +135,7 @@ export default {
     SettingNetwork,
     SettingCookie,
     SettingAdvanced,
+    SettingExperimental,
     SettingBackup,
     SettingOther,
     SettingUpdate,
@@ -206,6 +208,7 @@ export default {
         { id: 'SettingNetwork', title: t('setting__network'), prefixes: ['setting__network'], keys: ['setting__is_enable'] },
         { id: 'SettingCookie', title: t('setting__cookie'), prefixes: ['setting__cookie'], searchText: 'Cookie', entries: Object.entries(SOURCE_NAME).map(([id, name]) => ({ key: `setting__cookie_source_${id}`, text: `Cookie ${name} ${id}` })) },
         { id: 'SettingAdvanced', title: t('setting__advanced'), prefixes: ['setting__advanced'] },
+        { id: 'SettingExperimental', title: t('setting__experimental'), prefixes: ['setting__experimental'] },
         { id: 'SettingBackup', title: t('setting__backup'), prefixes: ['setting__backup'] },
         { id: 'SettingOther', title: t('setting__other'), prefixes: ['setting__other'] },
         { id: 'SettingUpdate', title: t('setting__update'), prefixes: ['setting__update'] },
