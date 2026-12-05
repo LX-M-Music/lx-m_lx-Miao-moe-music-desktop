@@ -1,20 +1,41 @@
 <template>
-  <material-modal :show="show" :bg-close="bgClose && !starting" :teleport="teleport" @close="handleClose">
+  <material-modal :show="show" :bg-close="bgClose && !starting && !restarting" :teleport="teleport" @close="handleClose">
     <main :class="$style.main">
-      <h2>{{ info.name }}<br>{{ info.singer }}</h2>
-      <p v-if="refreshingQuality" :class="$style.hint" role="status">{{ $t('loading') }}</p>
-      <base-btn v-for="quality in qualitys" :key="quality.type" :class="$style.btn" :disabled="starting || refreshingQuality" @click="handleClick(quality.type)">
-        {{ getTypeName(quality.type) }}{{ getQualitySizeLabel(quality) }}
-      </base-btn>
-      <p v-if="qualityLookupFailed" :class="$style.hint" role="status">{{ $t('download__quality_lookup_failed') }}</p>
-      <base-btn v-if="qualityLookupFailed" min :class="$style.btn" @click="refreshQuality(true)">{{ $t('reload') }}</base-btn>
+      <template v-if="duplicateTask">
+        <h2>{{ duplicateMode === 'notice' ? $t('download__duplicate_skip_title') : $t('download__duplicate_title') }}</h2>
+        <p :class="$style.hint" role="status">
+          <template v-if="duplicateMode === 'notice'">
+            {{ $t('download__duplicate_skip_desc', { name: info.name, quality: getTypeName(pendingQuality), setting: $t('setting__download_skip_exist_file') }) }}
+          </template>
+          <template v-else>
+            {{ $t('download__duplicate_desc', { name: info.name, quality: getTypeName(pendingQuality) }) }}
+          </template>
+        </p>
+        <template v-if="duplicateMode === 'notice'">
+          <base-btn :class="$style.btn" @click="cancelRedownload">{{ $t('download__duplicate_skip_ok') }}</base-btn>
+        </template>
+        <template v-else>
+          <base-btn :class="$style.btn" :disabled="restarting" @click="confirmRedownload">{{ $t('download__redownload') }}</base-btn>
+          <base-btn :class="$style.btn" min :disabled="restarting" @click="cancelRedownload">{{ $t('btn_cancel') }}</base-btn>
+        </template>
+      </template>
+      <template v-else>
+        <h2>{{ info.name }}<br>{{ info.singer }}</h2>
+        <p v-if="refreshingQuality" :class="$style.hint" role="status">{{ $t('loading') }}</p>
+        <base-btn v-for="quality in qualitys" :key="quality.type" :class="$style.btn" :disabled="starting || refreshingQuality" @click="handleClick(quality.type)">
+          {{ getTypeName(quality.type) }}{{ getQualitySizeLabel(quality) }}
+        </base-btn>
+        <p v-if="qualityLookupFailed" :class="$style.hint" role="status">{{ $t('download__quality_lookup_failed') }}</p>
+        <base-btn v-if="qualityLookupFailed" min :class="$style.btn" @click="refreshQuality(true)">{{ $t('reload') }}</base-btn>
+      </template>
     </main>
   </material-modal>
 </template>
 
 <script>
 import { qualityList } from '@renderer/store'
-import { createDownloadTasks } from '@renderer/store/download/action'
+import { appSetting } from '@renderer/store/setting'
+import { createDownloadTasks, findDownloadTask, redownloadDownloadTask } from '@renderer/store/download/action'
 import { toNewMusicInfo, toOldMusicInfo } from '@renderer/utils'
 import musicSdk from '@renderer/utils/musicSdk'
 import { getMusicUrl as getStoredMusicUrl } from '@renderer/utils/ipc'
@@ -59,12 +80,18 @@ export default {
   data() {
     return {
       starting: false,
+      restarting: false,
       refreshingQuality: false,
       qualityLookupFailed: false,
       resolvedMusicInfo: null,
       qualityLookupController: null,
       qualitySizes: {},
       qualitySizeLoading: {},
+      // 命中的重复下载任务；非空时弹窗顶部展示“是否重新下载”
+      duplicateTask: null,
+      pendingQuality: null,
+      // ask：允许覆盖重下；notice：开启了跳过同名文件，只说明已下载过
+      duplicateMode: 'ask',
     }
   },
   computed: {
@@ -86,6 +113,9 @@ export default {
     show: {
       immediate: true,
       handler(show) {
+        this.duplicateTask = null
+        this.pendingQuality = null
+        this.duplicateMode = 'ask'
         if (show) void this.refreshQuality()
         else this.cancelQualityLookup()
       },
@@ -177,14 +207,40 @@ export default {
     },
     async handleClick(quality) {
       if (this.starting || this.refreshingQuality) return
+      // 同一首歌同一音质已在下载列表时，先让用户确认是否覆盖重下
+      const duplicate = findDownloadTask(this.info, quality)
+      if (duplicate) {
+        this.pendingQuality = quality
+        this.duplicateTask = duplicate
+        // 开启「跳过同名文件」时不会重新下载，只提示已下载过
+        this.duplicateMode = appSetting['download.skipExistFile'] ? 'notice' : 'ask'
+        return
+      }
+      await this.startDownload(quality)
+    },
+    async startDownload(quality) {
       this.starting = true
       try {
         const musicInfo = JSON.parse(JSON.stringify(this.info))
         if (await createDownloadTasks([musicInfo], quality, this.listId)) this.$emit('update:show', false)
       } finally { this.starting = false }
     },
+    cancelRedownload() {
+      if (this.restarting) return
+      this.duplicateTask = null
+      this.pendingQuality = null
+      this.duplicateMode = 'ask'
+    },
+    async confirmRedownload() {
+      if (this.restarting || !this.duplicateTask) return
+      this.restarting = true
+      try {
+        if (await redownloadDownloadTask(this.duplicateTask)) this.$emit('update:show', false)
+      } finally { this.restarting = false }
+    },
     handleClose() {
-      if (!this.starting) this.$emit('update:show', false)
+      if (this.starting || this.restarting) return
+      this.$emit('update:show', false)
     },
     getTypeName(quality) {
       switch (quality) {

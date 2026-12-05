@@ -128,7 +128,7 @@ import { clipboardWriteText } from '@common/utils/electron'
 import { assertApiSupport } from '@renderer/store/utils'
 import { computed, reactive, ref } from '@common/utils/vueTools'
 import { qualityList } from '@renderer/store'
-import { getMaxQuality } from '@renderer/core/music/utils'
+import { getVerifiedMaxQuality } from '@renderer/core/music/qualityProbe'
 import { getCoverKey } from '@renderer/utils/musicCover'
 import useList from './useList'
 import useMenu from './useMenu'
@@ -306,7 +306,8 @@ export default {
       coverErrorSet.add(getCoverKey(item))
     }
     const qualityBadgeLabel = (item) => {
-      const maxQ = getMaxQuality(item, qualityList.value[item.source] ?? [])
+      // 先给出推断音质，首次渲染后异步向音源校验最高音质，校验结果会刷新徽标
+      const maxQ = getVerifiedMaxQuality(item, qualityList.value[item.source] ?? [])
       switch (maxQ) {
         case 'master': return 'tag__master'
         case 'atmos_plus': return 'tag__atmos_plus'
