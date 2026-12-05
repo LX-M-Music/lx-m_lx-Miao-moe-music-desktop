@@ -34,6 +34,11 @@ export const createAdaptiveColors = (background: HTMLElement, themeChanged: () =
   }
   let enabled = false
   let includeLibrary = true
+  // While the playback detail owns the shared background it paints it with its own dark
+  // surface. Sampling that frame would decide the library palette from the detail's
+  // backdrop and latch white controls onto the light library page, so the library keeps
+  // the palette it had until the detail is really gone.
+  let libraryVisible = true
   let lastSample = -Infinity
   let artwork: RGB | undefined
   let sampler: HTMLCanvasElement | undefined
@@ -209,7 +214,7 @@ export const createAdaptiveColors = (background: HTMLElement, themeChanged: () =
       }
       element.dataset.ambientControls = palette.darkText ? 'light' : 'dark'
     }
-    if (includeLibrary) publish(root, base, backgroundColor.libraryOpacity)
+    if (includeLibrary && libraryVisible) publish(root, base, backgroundColor.libraryOpacity)
     const detail = root.querySelector<HTMLElement>('[data-player-detail]')
     if (detail) publish(detail, backgroundColor.detailBase, backgroundColor.detailOpacity)
     for (const scope of scopes.values()) {
@@ -220,6 +225,14 @@ export const createAdaptiveColors = (background: HTMLElement, themeChanged: () =
   return {
     update,
     invalidate() { lastSample = -Infinity },
+    // The library page is only visible from its own surface. Holding its palette while
+    // the detail is expanded keeps the returning page on the colours it left with.
+    setLibraryVisible(value: boolean) {
+      if (libraryVisible === value) return
+      libraryVisible = value
+      // Re-sample as soon as the shared surface belongs to the library again.
+      lastSample = -Infinity
+    },
     setEnabled(value: boolean, library = true) {
       enabled = value
       includeLibrary = library

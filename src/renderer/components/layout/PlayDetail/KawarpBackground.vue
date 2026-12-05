@@ -204,6 +204,13 @@ watch([adaptiveEnabled, () => appSetting['ui.ambientBackgroundAutoContrast'], ()
   // Restoring foreground styles after exit needs no new background frame.
   if (value || detail !== previous[2]) refresh()
 }, { flush: 'post' })
+// The detail renders the same surface with its own dark shade, so the library palette
+// must not be re-sampled from it. Re-seed the renderer once the detail has fully exited
+// and the library owns the surface again.
+watch(() => props.detailVisible, detailVisible => {
+  adaptiveColors?.setLibraryVisible(!detailVisible)
+  if (!detailVisible) refresh()
+}, { flush: 'post' })
 watch(() => appSetting['ui.ambientBackgroundPlayDetailMask'], () => {
   if (props.detailVisible) refresh()
 }, { flush: 'post' })
@@ -234,6 +241,7 @@ const contextRestored = () => {
 onMounted(() => {
   adaptiveColors = createAdaptiveColors(root.value!, refresh)
   adaptiveColors.setEnabled(adaptiveEnabled.value, appSetting['ui.ambientBackgroundAutoContrast'])
+  adaptiveColors.setLibraryVisible(!props.detailVisible)
   canvas.value!.addEventListener('webglcontextlost', contextLost)
   canvas.value!.addEventListener('webglcontextrestored', contextRestored)
   contextRestored()

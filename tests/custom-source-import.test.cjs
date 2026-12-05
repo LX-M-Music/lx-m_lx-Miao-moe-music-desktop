@@ -49,13 +49,20 @@ test('existing LX imports preserve metadata, bundled dependencies and store upda
   assert.equal(userApi.list.length, 3)
 })
 
-test('LX source limit does not block MusicFree imports or updates', async() => {
-  const { importCustomSource, calls, userApi } = fixture(20)
-  await assert.rejects(importCustomSource({ script: '/* LX */ lx.on(lx.EVENT_NAMES.request,()=>{})' }), /SOURCE_IMPORT_LIMIT/)
+test('LX sources stop at the limit without blocking MusicFree imports or updates', async() => {
+  const { importCustomSource, MAX_LX_SOURCES, calls, userApi } = fixture(50)
+  assert.equal(MAX_LX_SOURCES, 50)
+  await assert.rejects(importCustomSource({ script: '/* LX */ lx.on(lx.EVENT_NAMES.request,()=>{})' }), error => error.message.includes('SOURCE_IMPORT_LIMIT') && error.message.includes(String(MAX_LX_SOURCES)))
   await importCustomSource({ script: "/* MusicFree */module.exports={platform:'Fixture',search(){}}" })
   assert.equal(calls.length, 1)
   assert.equal(calls[0].type, 'musicfree')
-  assert.equal(userApi.list.length, 20)
+  assert.equal(userApi.list.length, 50)
+})
+
+test('the last free LX slot still imports', async() => {
+  const { importCustomSource, MAX_LX_SOURCES, userApi } = fixture(49)
+  assert.deepEqual((await importCustomSource({ script: '/* LX */ lx.on(lx.EVENT_NAMES.request,()=>{})' })).imported, ['LX fixture'])
+  assert.equal(userApi.list.length, MAX_LX_SOURCES)
 })
 
 test('failed MusicFree inspection never falls back to LX and invalid files do not reach either backend', async() => {

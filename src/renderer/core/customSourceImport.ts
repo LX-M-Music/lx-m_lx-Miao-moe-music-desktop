@@ -7,6 +7,10 @@ export interface CustomSourceImportResult {
   errors: string[]
 }
 
+// Upper bound for stored LX sources; MusicFree sources use their own limit in the main
+// process. Kept in one place so the check and the message cannot drift apart.
+export const MAX_LX_SOURCES = 50
+
 export const importCustomSource = async(input: { script: string, url?: string }): Promise<CustomSourceImportResult> => {
   const script = input.script.replace(/^\uFEFF/, '').trim()
   if (!script || Buffer.byteLength(script, 'utf8') > 2 * 1024 * 1024) throw new Error('SOURCE_IMPORT_INVALID: 自定义源文件不能为空或超过 2 MiB')
@@ -19,7 +23,7 @@ export const importCustomSource = async(input: { script: string, url?: string })
     const result = await importMusicFree({ ...input, script })
     return { imported: result.imported, errors: result.errors }
   }
-  if (userApi.list.length >= 20) throw new Error('SOURCE_IMPORT_LIMIT: 最多导入 20 个 LX 自定义源')
+  if (userApi.list.length >= MAX_LX_SOURCES) throw new Error(`SOURCE_IMPORT_LIMIT: 最多导入 ${MAX_LX_SOURCES} 个 LX 自定义源`)
   const { apiList, apiInfo } = await importUserApi(script)
   userApi.list = apiList
   return { imported: [apiInfo.name], errors: [] }
