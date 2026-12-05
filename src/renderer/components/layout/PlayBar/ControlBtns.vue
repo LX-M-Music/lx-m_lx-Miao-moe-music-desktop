@@ -9,12 +9,12 @@
         <use xlink:href="#icon-check" />
       </svg>
     </button>
-    <button :class="$style.titleBtn" :aria-label="toggleDesktopLyricBtnTitle" @click="toggleDesktopLyric" @contextmenu="toggleLockDesktopLyric">
-      <svg xmlns="http://www.w3.org/2000/svg" height="100%" viewBox="0 0 512 512" :style="{ opacity: appSetting['desktopLyric.enable'] ? 1 : 'var(--player-control-opacity, .7)' }">
+    <button :class="[$style.titleBtn, { [$style.active]: appSetting['desktopLyric.enable'] }]" :aria-label="toggleDesktopLyricBtnTitle" @click="toggleDesktopLyric" @contextmenu="toggleLockDesktopLyric">
+      <svg xmlns="http://www.w3.org/2000/svg" height="100%" viewBox="0 0 512 512">
         <use :xlink:href="appSetting['desktopLyric.enable'] ? '#icon-desktop-lyric-on' : '#icon-desktop-lyric-off'" />
       </svg>
     </button>
-    <common-toggle-mini-player-btn :class="$style.titleBtn" />
+    <common-toggle-mini-player-btn :class="[$style.titleBtn, { [$style.active]: appSetting['miniPlayer.enable'] }]" />
     <common-volume-btn />
     <common-toggle-play-mode-btn />
     <common-play-queue-btn />
@@ -68,13 +68,14 @@ export default {
   gap: 10px;
 
   button {
-    color: var(--color-button-font);
+    color: var(--color-primary);
   }
 }
 
 .titleBtn {
   flex: none;
-  height: 100%;
+  height: 24px;
+  margin: auto 0;
   width: 24px;
   position: relative;
   border-radius: var(--radius-sm);
@@ -87,7 +88,6 @@ export default {
   align-items: center;
   background-color: transparent;
   border: none;
-  width: 24px;
   padding: 0;
 
   opacity: 1;
@@ -108,8 +108,13 @@ export default {
     opacity: 1;
     box-shadow: var(--focus-ring);
   }
+  // 图标统一同一不透明色，开关状态只用背景块区分
   &.added {
     color: var(--color-primary);
+  }
+  &.active {
+    color: var(--color-primary);
+    background-color: var(--color-selected);
   }
 }
 

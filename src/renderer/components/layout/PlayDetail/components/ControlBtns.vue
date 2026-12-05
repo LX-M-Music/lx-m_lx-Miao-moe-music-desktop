@@ -1,7 +1,7 @@
 <template lang="pug">
 div(:class="$style.footerLeftControlBtns")
-  button(:class="[$style.footerLeftControlBtn, $style.lrcBtn]" :aria-label="toggleDesktopLyricBtnTitle" @click="toggleDesktopLyric" @contextmenu="toggleLockDesktopLyric")
-    svg(xmlns="http://www.w3.org/2000/svg" height="125%" viewBox="0 0 512 512" :style="{ opacity: appSetting['desktopLyric.enable'] ? 1 : 'var(--player-control-opacity, .7)' }")
+  button(:class="[$style.footerLeftControlBtn, $style.lrcBtn, { [$style.active]: appSetting['desktopLyric.enable'] }]" :aria-label="toggleDesktopLyricBtnTitle" @click="toggleDesktopLyric" @contextmenu="toggleLockDesktopLyric")
+    svg(xmlns="http://www.w3.org/2000/svg" height="125%" viewBox="0 0 512 512")
       use(:xlink:href="appSetting['desktopLyric.enable'] ? '#icon-desktop-lyric-on' : '#icon-desktop-lyric-off'")
   common-sound-effect-btn
   common-plugin-contributions(name="playDetailControls" :class="$style.footerLeftControlBtn")
@@ -12,7 +12,7 @@ div(:class="$style.footerLeftControlBtns")
     svg(version="1.1" xmlns="http://www.w3.org/2000/svg" xlink="http://www.w3.org/1999/xlink" width="95%" viewBox="0 0 24 24" space="preserve")
       use(xlink:href="#icon-comment")
   common-playback-rate-btn
-  common-toggle-mini-player-btn(:class="$style.footerLeftControlBtn")
+  common-toggle-mini-player-btn(:class="[$style.footerLeftControlBtn, { [$style.active]: appSetting['miniPlayer.enable'] }]")
   common-volume-btn
   common-toggle-play-mode-btn(:class="$style.playModeBtn")
   common-play-queue-btn
@@ -99,7 +99,7 @@ export default {
 
   button {
     width: 20px;
-    color: var(--color-font);
+    color: var(--color-primary);
   }
 
   .footerLeftControlBtn {
@@ -115,13 +115,16 @@ export default {
     border: none;
     padding: 0;
     position: relative;
+    border-radius: var(--radius-sm);
 
     &:hover {
       opacity: 1;
     }
 
+    // 图标统一同一不透明色，开关状态只用背景块区分
     &.active {
       color: var(--color-primary);
+      background-color: var(--color-selected);
       opacity: 1;
     }
 
@@ -134,8 +137,9 @@ export default {
     width: 20px;
   }
 
+  // 播放模式图标本身随模式变化，颜色保持与其它控件一致
   .playModeBtn > button {
-    color: var(--color-font) !important;
+    color: var(--color-primary) !important;
   }
 }
 

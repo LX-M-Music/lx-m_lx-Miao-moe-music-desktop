@@ -385,7 +385,7 @@ export default {
   background-color: transparent;
   transition: var(--duration-fast) var(--ease-standard);
   transition-property: color, background-color, opacity, transform, box-shadow;
-  color: var(--color-button-font);
+  color: var(--color-primary);
   opacity: 1;
   cursor: pointer;
 

@@ -476,8 +476,12 @@ export default {
           transition: color var(--duration-normal) var(--ease-standard);
         }
       }
+      // 没有逐字歌词时，正在播放的这一行整行用主题色标出
+      &.line-mode.active > .line > .font-lrc {
+        color: var(--lyric-active-color, var(--color-primary));
+      }
       &.font-mode.played > .line > .font-lrc {
-        color: var(--lyric-active-color, var(--color-primary-dark-200));
+        color: var(--lyric-active-color, var(--color-primary));
       }
       &.active {
         opacity: 1;
@@ -492,7 +496,7 @@ export default {
           font-size: 1em;
           background-repeat: no-repeat;
           background-color: var(--lyric-idle-color, var(--color-450));
-          background-image: -webkit-linear-gradient(top, var(--lyric-active-color, var(--color-primary-dark-200)), var(--lyric-active-color, var(--color-primary-dark-200)));
+          background-image: -webkit-linear-gradient(top, var(--lyric-active-color, var(--color-primary)), var(--lyric-active-color, var(--color-primary)));
           -webkit-text-fill-color: transparent;
           -webkit-background-clip: text;
           background-size: 0 100%;

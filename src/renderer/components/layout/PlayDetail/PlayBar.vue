@@ -114,7 +114,7 @@ const {
   justify-content: flex-end;
   align-items: center;
   padding: 0 25px;
-  color: var(--color-button-font);
+  color: var(--color-primary);
   gap: 10px;
 }
 .playBtn {
@@ -129,7 +129,7 @@ const {
   flex: none;
   // transition: @transition-normal;
   // transition-property: color;
-  color: var(--color-button-font);
+  color: var(--color-primary);
   transition: var(--duration-fast) var(--ease-standard);
   transition-property: color, background-color, opacity, transform, box-shadow;
   opacity: 1;
