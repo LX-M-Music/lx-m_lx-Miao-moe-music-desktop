@@ -51,18 +51,24 @@
         <span v-if="!webdav.busy && webdav.result">{{ $t('setting__sync_webdav_last_time', { time: lastTime }) }}</span>
       </div>
       <SyncDiffPanel :diff="webdav.result?.diff" :title="$t('setting__sync_webdav_diff_title')" />
+
+      <div class="p" :class="$style.buttons">
+        <base-btn min :disabled="disabled || !form.url.trim()" @click="importSources">{{ $t('setting__sync_webdav_import_sources') }}</base-btn>
+      </div>
+      <p v-if="sourceStatus" class="p small" :class="$style.status" role="status" aria-live="polite">{{ sourceStatus }}</p>
     </div>
   </dd>
 </template>
 
 <script setup lang="ts">
-import { formatError } from '@common/utils/errorMessage'
+import { formatError, getErrorInfo } from '@common/utils/errorMessage'
 import { computed, reactive, ref, watch } from '@common/utils/vueTools'
 import { appSetting } from '@renderer/store/setting'
-import { updateSetting } from '@renderer/utils/ipc'
+import { readWebDAVSourceBackup, updateSetting } from '@renderer/utils/ipc'
 import { webdav, runWebDAVAction } from '@renderer/store/webdav'
 import { useI18n } from '@renderer/plugins/i18n'
 import { dialog } from '@renderer/plugins/Dialog'
+import { importWebDAVSourceBackup } from '@renderer/core/customSourceImport'
 import SyncDiffPanel from '@renderer/components/common/SyncDiffPanel.vue'
 
 const t = useI18n()
@@ -71,12 +77,14 @@ const connectionKeys = ['url', 'username', 'password', 'directory', 'playlistsDi
 const form = reactive({ url: '', username: '', password: '', directory: '', playlistsDirectory: '' })
 for (const key of connectionKeys) watch(() => appSetting[`sync.webdav.${key}`], value => { form[key] = value }, { immediate: true })
 const saving = ref(false)
+const sourceImporting = ref(false)
+const sourceStatus = ref('')
 const saved = ref(false)
 const saveError = ref('')
 const intervalInput = ref<string | number>(5)
 watch(() => appSetting['sync.webdav.interval'], value => { intervalInput.value = value }, { immediate: true })
 const lastTime = computed(() => webdav.result ? new Date(webdav.result.time).toLocaleString() : '')
-const disabled = computed(() => saving.value || webdav.busy)
+const disabled = computed(() => saving.value || webdav.busy || sourceImporting.value)
 const dirty = computed(() => connectionKeys.some(key => form[key] != appSetting[`sync.webdav.${key}`]))
 const selected = computed(() => sections.filter(section => appSetting[`sync.webdav.${section}`]))
 const sectionEnabled = (section: LX.WebDAV.Section) => appSetting[`sync.webdav.${section}`]
@@ -114,6 +122,28 @@ const saveConnection = async() => {
     saveError.value = formatError(error, t('setting__sync_webdav_error_local_error'), 'WEBDAV_CONFIG_FAILED')
     return false
   } finally { saving.value = false }
+}
+
+const importSources = async() => {
+  if (disabled.value) return
+  sourceImporting.value = true
+  sourceStatus.value = t('setting__sync_webdav_working')
+  try {
+    if (dirty.value && !await saveConnection()) {
+      sourceStatus.value = ''
+      return
+    }
+    const { imported, errors } = await importWebDAVSourceBackup(await readWebDAVSourceBackup())
+    sourceStatus.value = [t('user_api__imported', { count: imported.length }), ...errors].join('\n')
+  } catch (error) {
+    const { code } = getErrorInfo(error)
+    const message = code === 'missing_remote'
+      ? t('setting__sync_webdav_missing_source_backup')
+      : code === 'auth' || code === 'invalid_config' || code === 'network' || code === 'timeout' || code === 'http' || code === 'too_large' || code === 'redirect'
+        ? t(`setting__sync_webdav_error_${code}`)
+        : ''
+    sourceStatus.value = formatError(error, message, 'SOURCE_IMPORT_FAILED')
+  } finally { sourceImporting.value = false }
 }
 
 const updateOption = async(key: string, value: boolean | number) => {
@@ -171,5 +201,6 @@ const run = async(operation: LX.WebDAV.Operation) => {
   gap: 8px;
   line-height: 1.6;
   overflow-wrap: anywhere;
+  white-space: pre-line;
 }
 </style>

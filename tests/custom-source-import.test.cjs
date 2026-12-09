@@ -1,11 +1,17 @@
 const assert = require('node:assert/strict')
 const { test } = require('node:test')
+const fs = require('node:fs/promises')
+const os = require('node:os')
+const path = require('node:path')
+const { gzipSync } = require('node:zlib')
 const loader = require('./helpers/load-typescript.cjs')
 
 const fixture = (lxCount = 0, musicFreeError) => {
   const calls = []
   const userApi = { list: Array.from({ length: lxCount }, (_, index) => ({ id: `lx-${index}` })) }
   const load = loader({
+    '@common/utils': { log: {} },
+    'electron-log/node': {},
     '@renderer/store': { userApi },
     '@renderer/utils/ipc': { importUserApi: async script => {
       calls.push({ type: 'lx', script })
@@ -49,13 +55,50 @@ test('existing LX imports preserve metadata, bundled dependencies and store upda
   assert.equal(userApi.list.length, 3)
 })
 
-test('LX source limit does not block MusicFree imports or updates', async() => {
+test('LX imports keep working after the former 20-source limit', async() => {
   const { importCustomSource, calls, userApi } = fixture(20)
-  await assert.rejects(importCustomSource({ script: '/* LX */ lx.on(lx.EVENT_NAMES.request,()=>{})' }), /SOURCE_IMPORT_LIMIT/)
+  await importCustomSource({ script: '/* LX */ lx.on(lx.EVENT_NAMES.request,()=>{})' })
   await importCustomSource({ script: "/* MusicFree */module.exports={platform:'Fixture',search(){}}" })
-  assert.equal(calls.length, 1)
-  assert.equal(calls[0].type, 'musicfree')
-  assert.equal(userApi.list.length, 20)
+  assert.deepEqual(calls.map(call => call.type), ['lx', 'musicfree'])
+  assert.equal(userApi.list.length, 21)
+})
+
+test('LX-X local and WebDAV backups add only the listed LX scripts', async t => {
+  const { importLocalCustomSource, calls, userApi } = fixture(20)
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'lx-source-import-'))
+  t.after(() => fs.rm(dir, { recursive: true, force: true }))
+  const backup = {
+    list: [{ id: 'mobile-2', name: 'Second' }, { id: 'missing', name: 'Missing' }, { id: 'mobile-1', name: 'First' }],
+    scripts: { 'mobile-1': '/* First */', 'mobile-2': '/* Second */', orphan: '/* Orphan */' },
+  }
+  const local = path.join(dir, 'lx_backup.lxmc')
+  const webdav = path.join(dir, 'user_apis.json')
+  const subscription = path.join(dir, 'subscription.json')
+  await fs.writeFile(local, gzipSync(JSON.stringify({ type: 'allData_v3', data: { userApis: backup, setting: { 'common.apiSource': 'mobile-2' } } })))
+  await fs.writeFile(webdav, JSON.stringify({ version: '2', lastModified: 1, data: backup }))
+  await fs.writeFile(subscription, '["https://example.com/plugin.js"]')
+  for (const file of [local, webdav]) {
+    const result = await importLocalCustomSource(file)
+    assert.equal(result.imported.length, 2)
+    assert.deepEqual(result.errors, ['Missing: 备份缺少歌源脚本'])
+  }
+  assert.deepEqual(calls.map(call => call.script), ['/* Second */', '/* First */', '/* Second */', '/* First */'])
+  assert(calls.every(call => call.type === 'lx'))
+  assert.equal(userApi.list.length, 24)
+  assert.deepEqual((await importLocalCustomSource(subscription)).imported, ['MusicFree fixture'])
+})
+
+test('cloud import uses the LX importer only and rejects anything other than a source backup', async() => {
+  const { importWebDAVSourceBackup, calls, userApi } = fixture()
+  for (const input of ['<html>Sign in</html>', '["https://example.com/plugin.js"]', '{"version":"2","lastModified":1,"data":{"list":[]}}']) {
+    await assert.rejects(importWebDAVSourceBackup(input), /SOURCE_BACKUP_INVALID/)
+  }
+  assert.deepEqual(calls, [])
+  assert.deepEqual((await importWebDAVSourceBackup(JSON.stringify({
+    version: '2', lastModified: 1, data: { list: [{ id: 'mobile' }], scripts: { mobile: '/* LX cloud */' } },
+  }))).imported, ['LX fixture'])
+  assert.deepEqual(calls, [{ type: 'lx', script: '/* LX cloud */' }])
+  assert.equal(userApi.list[0].id, 'lx-imported')
 })
 
 test('failed MusicFree inspection never falls back to LX and invalid files do not reach either backend', async() => {
