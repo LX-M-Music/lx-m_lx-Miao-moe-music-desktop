@@ -137,9 +137,12 @@ const importSources = async() => {
     sourceStatus.value = [t('user_api__imported', { count: imported.length }), ...errors].join('\n')
   } catch (error) {
     const { code } = getErrorInfo(error)
-    const key = code === 'missing_remote' ? 'setting__sync_webdav_missing_source_backup' : `setting__sync_webdav_error_${code}`
-    const message = t(key)
-    sourceStatus.value = formatError(error, message === key ? '' : message, 'SOURCE_IMPORT_FAILED')
+    const message = code === 'missing_remote'
+      ? t('setting__sync_webdav_missing_source_backup')
+      : code === 'auth' || code === 'invalid_config' || code === 'network' || code === 'timeout' || code === 'http' || code === 'too_large' || code === 'redirect'
+        ? t(`setting__sync_webdav_error_${code}`)
+        : ''
+    sourceStatus.value = formatError(error, message, 'SOURCE_IMPORT_FAILED')
   } finally { sourceImporting.value = false }
 }
 
