@@ -56,6 +56,16 @@ const importLxSourceBackup = async(data: unknown): Promise<CustomSourceImportRes
   return { imported, errors }
 }
 
+const parseWebDAVSourceBackup = (script: string) => {
+  let backup: unknown
+  try { backup = JSON.parse(script.replace(/^\uFEFF/, '')) } catch { return }
+  if (!isRecord(backup) || backup.version !== '2' || typeof backup.lastModified !== 'number' || !isRecord(backup.data) || !('scripts' in backup.data)) return
+  validateJsonTree(backup)
+  return backup.data
+}
+
+export const importWebDAVSourceBackup = async(script: string) => importLxSourceBackup(parseWebDAVSourceBackup(script))
+
 export const importLocalCustomSource = async(filePath: string): Promise<CustomSourceImportResult> => {
   const path = filePath.toLowerCase()
   if (path.endsWith('.lxmc')) {
@@ -64,12 +74,8 @@ export const importLocalCustomSource = async(filePath: string): Promise<CustomSo
   }
   const script = (await readFileLimited(filePath, path.endsWith('.json') ? MAX_BACKUP_FILE : MAX_SCRIPT_BYTES)).toString('utf8')
   if (path.endsWith('.json')) {
-    let backup: unknown
-    try { backup = JSON.parse(script.replace(/^\uFEFF/, '')) } catch { /* Keep the existing script import behavior. */ }
-    if (isRecord(backup) && backup.version === '2' && typeof backup.lastModified === 'number' && isRecord(backup.data) && 'scripts' in backup.data) {
-      validateJsonTree(backup)
-      return importLxSourceBackup(backup.data)
-    }
+    const backup = parseWebDAVSourceBackup(script)
+    if (backup) return importLxSourceBackup(backup)
   }
   return importCustomSource({ script })
 }

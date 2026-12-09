@@ -98,6 +98,28 @@ async function fixture(t, selected = ['playlists']) {
   return { dav, local, settings, stores, load, run: load('src/main/modules/webdav/index.ts').runWebDAV }
 }
 
+test('imports can read only the LX-X source backup from the configured mobile directory', async t => {
+  const f = await fixture(t, [])
+  f.settings['sync.webdav.enable'] = false
+  f.settings['sync.webdav.playlistsDirectory'] = '手机/我的 备份'
+  const read = f.load('src/main/modules/webdav/index.ts').readWebDAVSourceBackup
+  const sourcePath = '/dav/%E6%89%8B%E6%9C%BA/%E6%88%91%E7%9A%84%20%E5%A4%87%E4%BB%BD/user_apis.json'
+  const backup = JSON.stringify({ version: '2', lastModified: 1, data: { list: [{ id: 'source' }], scripts: { source: '/* LX source */' } } })
+  f.dav.files.set('/dav/lx-music/user_apis.json', 'wrong directory')
+
+  await assert.rejects(read(), { code: 'missing_remote' })
+  f.dav.files.set(sourcePath, backup)
+  assert.equal(await read(), backup)
+  f.settings['sync.webdav.password'] = 'wrong'
+  await assert.rejects(read(), { code: 'auth' })
+
+  assert.deepEqual(f.dav.requests.map(({ method, path }) => [method, path]), Array(3).fill(['GET', sourcePath]))
+  assert.equal(f.dav.files.get(sourcePath), backup)
+  assert.deepEqual(f.local.writes, [])
+  assert.equal(f.local.reads, 0)
+  assert(!f.stores.has('webdav'))
+})
+
 test('connection test creates nested UTF-8 directories, verifies credentials and read/write, then removes its own probe', async t => {
   const f = await fixture(t, ['playlists', 'settings'])
   f.settings['sync.webdav.directory'] = '音乐/我的 同步'

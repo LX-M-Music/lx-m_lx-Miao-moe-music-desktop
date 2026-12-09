@@ -46,6 +46,21 @@ const applyLocal = async(data: LX.WebDAV.Data, sections: LX.WebDAV.Section[], re
   return restored
 })
 
+const connection = (settings: LX.AppSetting, directory: string): LX.WebDAV.Config => ({
+  url: settings['sync.webdav.url'],
+  username: settings['sync.webdav.username'],
+  password: settings['sync.webdav.password'],
+  directory,
+})
+
+export const readWebDAVSourceBackup = async(): Promise<string> => {
+  const settings = global.lx.appSetting
+  const client = createClient(connection(settings, settings['sync.webdav.playlistsDirectory']), 'user_apis.json')
+  const { content } = await client.read()
+  if (content == null) throw new WebDAVError('missing_remote')
+  return content
+}
+
 export const runWebDAV = async(operation: LX.WebDAV.Operation): Promise<LX.WebDAV.Result> => {
   const result: LX.WebDAV.Result = { success: false, operation, time: Date.now(), uploaded: [], downloaded: [] }
   if (state.busy) return { ...result, error: 'busy' }
@@ -54,9 +69,8 @@ export const runWebDAV = async(operation: LX.WebDAV.Operation): Promise<LX.WebDA
     const settings = { ...global.lx.appSetting }
     if (!['test', 'sync', 'upload', 'download'].includes(operation)) throw new WebDAVError('invalid_config')
     if (operation !== 'test' && !settings['sync.webdav.enable']) throw new WebDAVError('disabled')
-    const config = { url: settings['sync.webdav.url'], username: settings['sync.webdav.username'], password: settings['sync.webdav.password'], directory: settings['sync.webdav.directory'] }
-    const client = createClient(config)
-    const mobileClient = createClient({ ...config, directory: settings['sync.webdav.playlistsDirectory'] }, 'playlists.json')
+    const client = createClient(connection(settings, settings['sync.webdav.directory']))
+    const mobileClient = createClient(connection(settings, settings['sync.webdav.playlistsDirectory']), 'playlists.json')
     if (operation === 'test') {
       if (selectedSections(settings).some(section => section !== 'playlists') || !settings['sync.webdav.playlists']) await client.test()
       if (settings['sync.webdav.playlists']) await mobileClient.test()

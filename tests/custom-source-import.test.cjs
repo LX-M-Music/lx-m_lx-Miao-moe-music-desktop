@@ -88,6 +88,19 @@ test('LX-X local and WebDAV backups add only the listed LX scripts', async t => 
   assert.deepEqual((await importLocalCustomSource(subscription)).imported, ['MusicFree fixture'])
 })
 
+test('cloud import uses the LX importer only and rejects anything other than a source backup', async() => {
+  const { importWebDAVSourceBackup, calls, userApi } = fixture()
+  for (const input of ['<html>Sign in</html>', '["https://example.com/plugin.js"]', '{"version":"2","lastModified":1,"data":{"list":[]}}']) {
+    await assert.rejects(importWebDAVSourceBackup(input), /SOURCE_BACKUP_INVALID/)
+  }
+  assert.deepEqual(calls, [])
+  assert.deepEqual((await importWebDAVSourceBackup(JSON.stringify({
+    version: '2', lastModified: 1, data: { list: [{ id: 'mobile' }], scripts: { mobile: '/* LX cloud */' } },
+  }))).imported, ['LX fixture'])
+  assert.deepEqual(calls, [{ type: 'lx', script: '/* LX cloud */' }])
+  assert.equal(userApi.list[0].id, 'lx-imported')
+})
+
 test('failed MusicFree inspection never falls back to LX and invalid files do not reach either backend', async() => {
   const { importCustomSource, calls, userApi } = fixture(0, new Error('MusicFree plugin invalid'))
   await assert.rejects(importCustomSource({ script: '/* metadata */module.exports={}' }), /MusicFree plugin invalid/)
