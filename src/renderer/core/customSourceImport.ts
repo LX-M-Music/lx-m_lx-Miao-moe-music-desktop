@@ -1,3 +1,5 @@
+import { MAX_BACKUP_FILE, validateJsonTree } from '@common/backup'
+import { readFileLimited, readLxConfigFile } from '@common/utils/nodejs'
 import { importUserApi } from '@renderer/utils/ipc'
 import { userApi } from '@renderer/store'
 import { importMusicFree } from '@renderer/store/musicFree'
@@ -7,9 +9,22 @@ export interface CustomSourceImportResult {
   errors: string[]
 }
 
+const MAX_SCRIPT_BYTES = 2 * 1024 * 1024
+
+const normalizeScript = (raw: string) => {
+  const script = raw.replace(/^\uFEFF/, '').trim()
+  if (!script || Buffer.byteLength(script, 'utf8') > MAX_SCRIPT_BYTES) throw new Error('SOURCE_IMPORT_INVALID: 自定义源文件不能为空或超过 2 MiB')
+  return script
+}
+
+const importLxScript = async(script: string) => {
+  const { apiList, apiInfo } = await importUserApi(script)
+  userApi.list = apiList
+  return apiInfo.name
+}
+
 export const importCustomSource = async(input: { script: string, url?: string }): Promise<CustomSourceImportResult> => {
-  const script = input.script.replace(/^\uFEFF/, '').trim()
-  if (!script || Buffer.byteLength(script, 'utf8') > 2 * 1024 * 1024) throw new Error('SOURCE_IMPORT_INVALID: 自定义源文件不能为空或超过 2 MiB')
+  const script = normalizeScript(input.script)
   // LX requires a leading metadata comment. CommonJS exports take precedence
   // unless the script explicitly uses the LX bridge (including bundled LX APIs).
   const hasLxHeader = /^\/\*[\s\S]+?\*\//.test(script)
@@ -19,8 +34,42 @@ export const importCustomSource = async(input: { script: string, url?: string })
     const result = await importMusicFree({ ...input, script })
     return { imported: result.imported, errors: result.errors }
   }
-  if (userApi.list.length >= 20) throw new Error('SOURCE_IMPORT_LIMIT: 最多导入 20 个 LX 自定义源')
-  const { apiList, apiInfo } = await importUserApi(script)
-  userApi.list = apiList
-  return { imported: [apiInfo.name], errors: [] }
+  return { imported: [await importLxScript(script)], errors: [] }
+}
+
+const isRecord = (value: unknown): value is Record<string, unknown> => value != null && typeof value === 'object' && !Array.isArray(value)
+
+const importLxSourceBackup = async(data: unknown): Promise<CustomSourceImportResult> => {
+  if (!isRecord(data) || !Array.isArray(data.list) || !isRecord(data.scripts)) throw new Error('SOURCE_BACKUP_INVALID: 未找到有效的 LX-X 歌源备份')
+  const imported: string[] = []
+  const errors: string[] = []
+  for (const entry of data.list) {
+    const name = isRecord(entry) && typeof entry.name === 'string' ? entry.name : '未命名歌源'
+    try {
+      const id = isRecord(entry) ? entry.id : null
+      const script = typeof id === 'string' && Object.hasOwn(data.scripts, id) ? data.scripts[id] : null
+      if (typeof script !== 'string') throw new Error('备份缺少歌源脚本')
+      // Reimport through LX to derive desktop IDs and leave the current source selected.
+      imported.push(await importLxScript(normalizeScript(script)))
+    } catch (error) { errors.push(`${name}: ${error instanceof Error ? error.message : String(error)}`) }
+  }
+  return { imported, errors }
+}
+
+export const importLocalCustomSource = async(filePath: string): Promise<CustomSourceImportResult> => {
+  const path = filePath.toLowerCase()
+  if (path.endsWith('.lxmc')) {
+    const backup: unknown = await readLxConfigFile(filePath)
+    return importLxSourceBackup(isRecord(backup) && backup.type === 'allData_v3' && isRecord(backup.data) ? backup.data.userApis : null)
+  }
+  const script = (await readFileLimited(filePath, path.endsWith('.json') ? MAX_BACKUP_FILE : MAX_SCRIPT_BYTES)).toString('utf8')
+  if (path.endsWith('.json')) {
+    let backup: unknown
+    try { backup = JSON.parse(script.replace(/^\uFEFF/, '')) } catch { /* Keep the existing script import behavior. */ }
+    if (isRecord(backup) && backup.version === '2' && typeof backup.lastModified === 'number' && isRecord(backup.data) && 'scripts' in backup.data) {
+      validateJsonTree(backup)
+      return importLxSourceBackup(backup.data)
+    }
+  }
+  return importCustomSource({ script })
 }
