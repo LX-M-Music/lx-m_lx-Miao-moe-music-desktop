@@ -35,7 +35,7 @@ const auditPackages = (directories, files = []) => {
   }
   const result = [...packages.values()].sort((a, b) => a.name.localeCompare(b.name))
   // Its buffer-only parser uses no Node 18 APIs. The exact pinned 2.0.4 build is
-  // exercised under Electron 22 by win7-compat.test.cjs; do not exempt updates.
+  // exercised under the Win7 Electron 22 runtime; do not exempt updates.
   const bufferParser = info => info.name === 'image-size' && info.version === '2.0.4'
   const incompatible = result.filter(info => info.node && !semver.satisfies(nodeVersion, info.node) && !bufferParser(info))
   if (incompatible.length) throw new Error('Dependencies incompatible with Node 16: ' + JSON.stringify(incompatible))

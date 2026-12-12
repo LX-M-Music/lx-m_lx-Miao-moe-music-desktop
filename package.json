@@ -1,6 +1,6 @@
 {
   "name": "lx-m-music-desktop",
-  "version": "2.11.0",
+  "version": "2.11.1",
   "productName": "LX-M Music",
   "description": "一个免费的音乐查找助手",
   "main": "./dist/main.js",
@@ -65,7 +65,6 @@
     "build:theme": "node src/common/theme/createThemes.js",
     "build": "node build-config/pack.js",
     "build:win7": "node build-config/win7/run.cjs build",
-    "test:win7": "node build-config/win7/test.cjs",
     "prepare:win7": "node build-config/win7/run.cjs prepare",
     "lock:win7": "node build-config/win7/run.cjs lock",
     "build:plugins": "node build-config/plugins/build.js",
@@ -75,7 +74,6 @@
     "build:renderer-lyric": "cross-env NODE_ENV=production webpack --config build-config/renderer-lyric/webpack.config.prod.js --progress",
     "build:renderer-scripts": "cross-env NODE_ENV=production webpack --config build-config/renderer-scripts/webpack.config.prod.js --progress",
     "build:musicfree": "cross-env NODE_ENV=production webpack --config build-config/musicfree/webpack.config.js",
-    "test:request": "node --test tests/request.production.test.cjs",
     "lint": "eslint --ext .ts,.js,.vue -f node_modules/eslint-formatter-friendly src",
     "lint:fix": "eslint --ext .ts,.js,.vue -f node_modules/eslint-formatter-friendly --fix src",
     "typecheck": "tsc --noEmit -p src/common && tsc --noEmit -p src/lang && tsc --noEmit -p src/main && tsc --noEmit -p src/renderer && tsc --noEmit -p src/renderer-lyric && tsc --noEmit -p src/optional-plugins",

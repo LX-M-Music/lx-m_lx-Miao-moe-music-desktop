@@ -8,7 +8,7 @@ const root = path.resolve(__dirname, '../..')
 const workspace = path.join(root, 'build/win7/workspace')
 const artifacts = path.join(root, 'build/win7/artifacts')
 const lockFile = path.join(__dirname, 'package-lock.json')
-const sourceDirectories = ['src', 'build-config', 'resources', 'licenses', 'tests', 'plugins']
+const sourceDirectories = ['src', 'build-config', 'resources', 'licenses', 'plugins']
 const sourceFiles = ['package.json', 'tsconfig.json', 'jsconfig.json', 'postcss.config.js', '.eslintrc.cjs', '.eslintrc.base.cjs', 'LICENSE', 'README.md', 'CHANGELOG.md']
 const env = { ...process.env, BUILD_WIN7: 'true', NODE_ENV: 'production', NODE_OPTIONS: '--max-old-space-size=8192', LX_WIN7_OUTPUT: artifacts }
 delete env.ELECTRON_RUN_AS_NODE

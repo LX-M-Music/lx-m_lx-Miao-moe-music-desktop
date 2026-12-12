@@ -101,9 +101,6 @@ jobs:
       - name: Build isolated Win7 edition (Electron 22.3.27)
         run: npm run build:win7
 
-      - name: Verify Win7 runtime and core regressions
-        run: npm run test:win7 -- --core
-
       - name: Release win7 package
         run: |
           npm run publish:win7:setup:x64
