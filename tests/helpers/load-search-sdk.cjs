@@ -23,7 +23,7 @@ module.exports = function loadSearchSdk(respond) {
     'musicSdk/mg/songId.js': { default: async info => info.songmid, __esModule: true },
     'musicSdk/tx/utils/index.js': { signRequest: data => request('qq-signed', { data }).promise },
     'musicSdk/wy/utils/index.js': {
-      eapiRequest: (url, data) => request(url, { data }),
+      eapiRequest: (url, data, cookie) => request(url, { data, ...(cookie ? { headers: { Cookie: cookie } } : {}) }),
       weapiRequest: (url, data) => request('/weapi' + url, { data }),
     },
     'musicSdk/wy/utils/crypto.js': { weapi: data => data, linuxapi: data => data },
