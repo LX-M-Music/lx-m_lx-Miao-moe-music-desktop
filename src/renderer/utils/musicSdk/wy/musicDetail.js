@@ -4,6 +4,66 @@ import { formatPlayTime, sizeFormate } from '../../index'
 import { providerError, retryProviderRequest } from '../requestErrors'
 // https://github.com/Binaryify/NeteaseCloudMusicApi/blob/master/module/song_detail.js
 
+// 详情接口的档位字段：jm=超清母带、db=杜比全景声、je=沉浸环绕声、hr=Hi-Res。
+// jm/db/je 只有这个接口提供；hr 也用于给 hires 档位补尺寸。
+const DETAILED_QUALITY_FIELDS = [
+  ['jm', 'master'],
+  ['db', 'atmos'],
+  ['je', 'atmos_plus'],
+  ['hr', 'hires'],
+]
+
+const getSongId = musicInfo => musicInfo.meta?.songId ?? musicInfo.songmid ?? String(musicInfo.id ?? '').replace(/^wy_/, '')
+
+/**
+ * 与 lx-n / lxwalnut 相同的做法：读取官方详情接口里各档位的文件大小，
+ * 补全 master / atmos / atmos_plus 的元数据，不请求音频 URL 来判断。
+ * 返回补全后的 musicInfo，失败重试 2 次后返回原信息。
+ */
+export const fetchAndApplyDetailedQuality = async(musicInfo, retryNum = 0) => {
+  if (!musicInfo?.meta) return musicInfo
+  if (musicInfo.meta._full) return musicInfo
+  const songId = getSongId(musicInfo)
+  if (!songId) return musicInfo
+
+  try {
+    const requestObj = httpFetch(`https://music.163.com/api/song/music/detail/get?songId=${songId}`, {
+      method: 'get',
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/60.0.3112.90 Safari/537.36',
+        origin: 'https://music.163.com',
+      },
+    })
+    const { body, statusCode } = await requestObj.promise
+    if (statusCode !== 200 || body?.code !== 200) throw new Error('Failed to get song quality information')
+
+    const data = body.data ?? {}
+    const qualitys = Array.isArray(musicInfo.meta.qualitys) ? [...musicInfo.meta.qualitys] : []
+    const _qualitys = { ...(musicInfo.meta._qualitys ?? {}) }
+    for (const [field, type] of DETAILED_QUALITY_FIELDS) {
+      const detail = data[field]
+      if (!detail?.size || _qualitys[type]) continue
+      const size = sizeFormate(detail.size)
+      qualitys.push({ type, size })
+      _qualitys[type] = { size }
+    }
+
+    return {
+      ...musicInfo,
+      meta: {
+        ...musicInfo.meta,
+        qualitys,
+        _qualitys,
+        _full: true,
+      },
+    }
+  } catch (err) {
+    if (retryNum >= 2) return { ...musicInfo, meta: { ...musicInfo.meta, _full: false } }
+    await new Promise(resolve => setTimeout(resolve, 200 * (retryNum + 1)))
+    return fetchAndApplyDetailedQuality(musicInfo, retryNum + 1)
+  }
+}
+
 export default {
   getSinger(singers) {
     let arr = []

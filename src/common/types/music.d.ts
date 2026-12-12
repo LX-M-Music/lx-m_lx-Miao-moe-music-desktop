@@ -30,6 +30,7 @@ declare namespace LX {
       qualitys: MusicQualityType[]
       _qualitys: _MusicQualityType
       albumId?: string | number // 歌曲专辑ID
+      _full?: boolean // 详情接口补全过 master/atmos 后为 true
     }
 
     interface MusicInfoMeta_local extends MusicInfoMetaBase {

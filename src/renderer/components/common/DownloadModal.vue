@@ -15,16 +15,17 @@
           <base-btn :class="$style.btn" @click="cancelRedownload">{{ $t('download__duplicate_skip_ok') }}</base-btn>
         </template>
         <template v-else>
-          <base-btn :class="$style.btn" :disabled="restarting" @click="confirmRedownload">{{ $t('download__redownload') }}</base-btn>
-          <base-btn :class="$style.btn" min :disabled="restarting" @click="cancelRedownload">{{ $t('btn_cancel') }}</base-btn>
+          <base-btn :class="$style.btn" :disabled="restarting" @click="confirmRedownload(false)">{{ $t('download__redownload') }}</base-btn>
+          <base-btn :class="$style.btn" :disabled="restarting" @click="confirmRedownload(true)">{{ $t('download__redownload_rename') }}</base-btn>
+          <base-btn :class="$style.btn" :disabled="restarting" @click="cancelRedownload">{{ $t('btn_cancel') }}</base-btn>
         </template>
       </template>
       <template v-else>
         <h2>{{ info.name }}<br>{{ info.singer }}</h2>
-        <p v-if="refreshingQuality" :class="$style.hint" role="status">{{ $t('loading') }}</p>
-        <base-btn v-for="quality in qualitys" :key="quality.type" :class="$style.btn" :disabled="starting || refreshingQuality" @click="handleClick(quality.type)">
+        <base-btn v-for="quality in qualitys" :key="quality.type" :class="$style.btn" :disabled="starting" @click="handleClick(quality.type)">
           {{ getTypeName(quality.type) }}{{ getQualitySizeLabel(quality) }}
         </base-btn>
+        <base-btn v-if="isQualityPending" :class="$style.btn" disabled>{{ $t('loading') }}</base-btn>
         <p v-if="qualityLookupFailed" :class="$style.hint" role="status">{{ $t('download__quality_lookup_failed') }}</p>
         <base-btn v-if="qualityLookupFailed" min :class="$style.btn" @click="refreshQuality(true)">{{ $t('reload') }}</base-btn>
       </template>
@@ -38,6 +39,8 @@ import { appSetting } from '@renderer/store/setting'
 import { createDownloadTasks, findDownloadTask, redownloadDownloadTask } from '@renderer/store/download/action'
 import { toNewMusicInfo, toOldMusicInfo } from '@renderer/utils'
 import musicSdk from '@renderer/utils/musicSdk'
+import { fetchAndApplyDetailedQuality } from '@renderer/utils/musicSdk/wy/musicDetail'
+import { recordDetailedQuality } from '@renderer/core/music/qualityProbe'
 import { getMusicUrl as getStoredMusicUrl } from '@renderer/utils/ipc'
 import { getAudioFileSize } from '@renderer/utils/request'
 import { awaitRequest, getRequestSignal, withRequestDeadline } from '@renderer/utils/requestContext'
@@ -101,12 +104,17 @@ export default {
     sourceQualityList() {
       return this.qualityList[this.info.source] || []
     },
+    isQualityPending() {
+      // 正在查询/补全音质时，未确认的高档位先不展示，留一个加载占位
+      return this.refreshingQuality
+    },
     qualitys() {
       // eslint-disable-next-line @typescript-eslint/unbound-method
-      return getDownloadQualityOptions(this.info, this.sourceQualityList).map(quality => ({
+      const options = getDownloadQualityOptions(this.info, this.sourceQualityList).map(quality => ({
         ...quality,
         size: quality.size || this.qualitySizes[quality.type] || null,
       }))
+      return this.isQualityPending ? options.filter(quality => !isExtraDownloadQuality(quality.type)) : options
     },
   },
   watch: {
@@ -146,6 +154,7 @@ export default {
       if (!this.show || !musicInfo) return
       const controller = new AbortController()
       this.qualityLookupController = controller
+      let resolved = musicInfo
       if (shouldRefreshDownloadQuality(musicInfo, this.sourceQualityList, this.listId || this.resolveQualityFromSearch)) {
         const searchSource = musicSdk[musicInfo.source]?.musicSearch
         const search = searchSource?.search
@@ -163,7 +172,7 @@ export default {
               return info
             }, controller.signal)
             if (this.qualityLookupController !== controller || !this.show) return
-            this.resolvedMusicInfo = matchedInfo
+            resolved = matchedInfo
             if (matchedInfo === musicInfo) this.qualityLookupFailed = true
           } catch {
             if (this.qualityLookupController === controller && !controller.signal.aborted) this.qualityLookupFailed = true
@@ -172,7 +181,17 @@ export default {
           }
         }
       }
-      if (this.qualityLookupController === controller && this.show) void this.refreshExtendedSizes(controller)
+      // 网易云官方详情接口直接给出 master/atmos/hires 的字节数，比逐档 HEAD 探测稳定
+      if (resolved.source === 'wy' && !resolved.meta?._full) {
+        const baseInfo = resolved
+        if (this.qualityLookupController === controller) this.refreshingQuality = true
+        resolved = await fetchAndApplyDetailedQuality(baseInfo).catch(() => baseInfo)
+        if (this.qualityLookupController === controller) this.refreshingQuality = false
+      }
+      if (this.qualityLookupController !== controller || !this.show) return
+      this.resolvedMusicInfo = resolved
+      recordDetailedQuality(resolved)
+      void this.refreshExtendedSizes(controller)
     },
     async refreshExtendedSizes(controller) {
       const musicInfo = this.info
@@ -206,7 +225,7 @@ export default {
       return ` - ${this.$t(this.qualitySizeLoading[quality.type] ? 'loading' : 'download__size_unknown')}`
     },
     async handleClick(quality) {
-      if (this.starting || this.refreshingQuality) return
+      if (this.starting) return
       // 同一首歌同一音质已在下载列表时，先让用户确认是否覆盖重下
       const duplicate = findDownloadTask(this.info, quality)
       if (duplicate) {
@@ -231,11 +250,11 @@ export default {
       this.pendingQuality = null
       this.duplicateMode = 'ask'
     },
-    async confirmRedownload() {
+    async confirmRedownload(rename = false) {
       if (this.restarting || !this.duplicateTask) return
       this.restarting = true
       try {
-        if (await redownloadDownloadTask(this.duplicateTask)) this.$emit('update:show', false)
+        if (await redownloadDownloadTask(this.duplicateTask, { rename })) this.$emit('update:show', false)
       } finally { this.restarting = false }
     },
     handleClose() {

@@ -462,10 +462,12 @@ export const findDownloadTask = (musicInfo: LX.Music.MusicInfoOnline, quality: L
 
 /**
  * 重新下载已有任务：清空旧进度与旧链接后重新排队。
- * 文件名和文件路径保持不变，下载器会从 0 覆盖写入，因此不需要先删除磁盘文件。
+ * 默认复用原文件名覆盖写入；`rename` 为新文件时不再复用旧路径，
+ * 由下载器重新分配文件名（原文件存在时自动变成 `xxx (1)`）。
  * @param task 要重新下载的任务
+ * @param options.rename 是否另存为新文件
  */
-export const redownloadDownloadTask = async(task: LX.Download.ListItem): Promise<boolean> => {
+export const redownloadDownloadTask = async(task: LX.Download.ListItem, options?: { rename?: boolean }): Promise<boolean> => {
   if (checkDownloadSyncLock()) return false
   // 弹窗打开期间任务可能已被移除
   if (!downloadList.includes(task)) return false
@@ -482,7 +484,9 @@ export const redownloadDownloadTask = async(task: LX.Download.ListItem): Promise
     task.speed = ''
     task.failure = undefined
     // 丢弃缓存的直链，让任务重新向音源要一次地址
-    task.metadata = markRaw({ ...task.metadata, url: null })
+    task.metadata = markRaw(options?.rename
+      ? { ...task.metadata, url: null, filePath: '', fileAllocated: false }
+      : { ...task.metadata, url: null })
     setStatus(task, DOWNLOAD_STATUS.WAITING)
     throttleUpdateTask([task])
     void checkStartTask()

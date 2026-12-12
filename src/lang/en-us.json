@@ -193,6 +193,7 @@
   "download__duplicate_skip_desc": "\"{name}\" ({quality}) already has a download record. \"{setting}\" is enabled, so it will not be downloaded again.",
   "download__duplicate_skip_ok": "Got it",
   "download__redownload": "Download again",
+  "download__redownload_rename": "Download again and rename (1)",
   "download__space_refresh": "Refresh space",
   "download__space_start": "Start download",
   "download__space_failed": "Could not check download space. Try again.",

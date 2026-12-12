@@ -193,6 +193,7 @@
   "download__duplicate_skip_desc": "《{name}》的{quality} 已有下載記錄。目前開啟了「{setting}」，不會重複下載。",
   "download__duplicate_skip_ok": "知道了",
   "download__redownload": "重新下載",
+  "download__redownload_rename": "重新下載並重新命名 (1)",
   "download__space_refresh": "重新整理空間",
   "download__space_start": "開始下載",
   "download__space_failed": "無法檢查下載空間，請重試。",

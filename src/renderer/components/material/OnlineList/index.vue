@@ -306,7 +306,7 @@ export default {
       coverErrorSet.add(getCoverKey(item))
     }
     const qualityBadgeLabel = (item) => {
-      // 先给出推断音质，首次渲染后异步向音源校验最高音质，校验结果会刷新徽标
+      // 播放前由官方详情接口补全 master/atmos，结果写回缓存后徽标自动刷新
       const maxQ = getVerifiedMaxQuality(item, qualityList.value[item.source] ?? [])
       switch (maxQ) {
         case 'master': return 'tag__master'

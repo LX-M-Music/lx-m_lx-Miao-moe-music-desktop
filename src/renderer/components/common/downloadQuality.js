@@ -50,14 +50,24 @@ export const getDownloadQualityOptions = (musicInfo, sourceQualityList) => {
     if (!previous || (!previous.size && item.size)) options.set(quality.type, item)
   }
 
-  // Custom sources may expose additional formats for a song with 24-bit audio.
-  if (songQualitys.some(quality => quality.type == 'flac24bit')) {
+  // 详情接口补全过的歌曲只展示真实存在的档位，没有的档位隐藏。
+  if (musicInfo.meta?._full) {
     for (const type of sourceQualityList) {
-      if (EXTRA_QUALITYS.has(type) && !options.has(type)) options.set(type, { type, size: musicInfo.meta?._qualitys?.[type]?.size || null })
+      if (!EXTRA_QUALITYS.has(type) || options.has(type)) continue
+      const detail = musicInfo.meta?._qualitys?.[type]
+      if (detail) options.set(type, { type, size: detail.size || null })
+    }
+  } else if (songQualitys.some(quality => quality.type == 'flac24bit')) {
+    // 未补全时沿用旧规则：有 24bit 标记就展示音源声明的高档位。
+    for (const type of sourceQualityList) {
+      if (!EXTRA_QUALITYS.has(type) || options.has(type)) continue
+      const detail = musicInfo.meta?._qualitys?.[type]
+      const size = detail?.size || (type == 'hires' ? musicInfo.meta?._qualitys?.flac24bit?.size : null) || null
+      options.set(type, { type, size })
     }
   }
-  // Explicit Master downloads also accept lossless songs without a 24-bit flag.
-  if (supported.has('master') && songQualitys.some(quality => quality.type == 'flac') && !options.has('master')) {
+  // 未补全时，显式 Master 下载也接受无损歌曲；补全后只显示真实存在的档位。
+  if (!musicInfo.meta?._full && supported.has('master') && songQualitys.some(quality => quality.type == 'flac') && !options.has('master')) {
     options.set('master', { type: 'master', size: musicInfo.meta?._qualitys?.master?.size || null })
   }
   if (!options.size && supported.has('128k')) options.set('128k', { type: '128k', size: null })

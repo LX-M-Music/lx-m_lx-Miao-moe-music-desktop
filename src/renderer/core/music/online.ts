@@ -1,13 +1,18 @@
 import { updateListMusics } from '@renderer/store/list/action'
+import { allMusicList } from '@renderer/store/list/state'
 import { isMusicFreeSource } from '@common/musicFree'
 import { appSetting } from '@renderer/store/setting'
+import { qualityList } from '@renderer/store'
+import { playMusicInfo } from '@renderer/store/player/state'
 import {
   saveLyric,
   saveMusicUrl,
   getMusicUrl as getStoreMusicUrl,
 } from '@renderer/utils/ipc'
+import { fetchAndApplyDetailedQuality } from '@renderer/utils/musicSdk/wy/musicDetail'
 import {
   buildLyricInfo,
+  getMaxQuality,
   getTryQualityList,
   setLastTryQuality,
   handleGetOnlineLyricInfo,
@@ -15,6 +20,7 @@ import {
   handleGetOnlinePicUrl,
   getCachedLyricInfo,
 } from './utils'
+import { recordDetailedQuality } from './qualityProbe'
 
 /* export const setMusicUrl = ({ musicInfo, type, url }: {
   musicInfo: LX.Music.MusicInfo
@@ -40,6 +46,37 @@ export const setPic = (datas: {
  */
 
 
+const QUALITY_ORDER: readonly LX.Quality[] = ['master', 'atmos_plus', 'atmos', 'hires', 'flac24bit', 'flac', '320k', '192k', '128k']
+
+const qualityRank = (quality: LX.Quality) => {
+  const index = QUALITY_ORDER.indexOf(quality)
+  return index === -1 ? QUALITY_ORDER.length : index
+}
+
+// 详情接口补全 master/atmos 后，同步到播放器、本地列表和列表徽标缓存
+const applyDetailedQuality = (updated: LX.Music.MusicInfoOnline) => {
+  recordDetailedQuality(updated)
+  const playingMusicInfo = playMusicInfo.musicInfo
+  if (playingMusicInfo && 'meta' in playingMusicInfo && playingMusicInfo.id === updated.id) playingMusicInfo.meta = updated.meta
+  for (const [listId, list] of allMusicList.entries()) {
+    if (list.some(item => item.id === updated.id)) void updateListMusics([{ id: listId, musicInfo: updated }])
+  }
+}
+
+// 和 lx-n / lxwalnut 一致：播放前用官方详情接口补全 master/atmos。
+// 用户偏好比已知最高还高时先等结果，否则后台补全并刷新徽标。
+const resolveDetailedQuality = async(musicInfo: LX.Music.MusicInfoOnline, preferred: LX.Quality): Promise<LX.Music.MusicInfoOnline> => {
+  if (musicInfo.source !== 'wy' || musicInfo.meta._full) return musicInfo
+  const knownMax = getMaxQuality(musicInfo, qualityList.value.wy ?? [])
+  if (qualityRank(preferred) >= qualityRank(knownMax)) {
+    void fetchAndApplyDetailedQuality(musicInfo).then(applyDetailedQuality).catch(() => {})
+    return musicInfo
+  }
+  const detailed = await fetchAndApplyDetailedQuality(musicInfo).catch(() => musicInfo)
+  applyDetailedQuality(detailed)
+  return detailed
+}
+
 export const getMusicUrl = async({ musicInfo, quality, isRefresh, allowToggleSource = true, onToggleSource = () => {} }: {
   musicInfo: LX.Music.MusicInfoOnline
   quality?: LX.Quality
@@ -53,21 +90,23 @@ export const getMusicUrl = async({ musicInfo, quality, isRefresh, allowToggleSou
 
   //   // return Promise.reject(new Error('该歌曲没有可播放的音频'))
   // }
+  const currentMusicInfo = await resolveDetailedQuality(musicInfo, quality ?? appSetting['player.playQuality'])
+
   // 先按候选音质顺序探测缓存，命中即可直接播放（无需等待音源初始化）
-  if (!isRefresh && !isMusicFreeSource(musicInfo.source)) {
-    for (const itemQuality of getTryQualityList(quality ?? appSetting['player.playQuality'], musicInfo, quality != null)) {
-      const cachedUrl = await getStoreMusicUrl(musicInfo, itemQuality)
+  if (!isRefresh && !isMusicFreeSource(currentMusicInfo.source)) {
+    for (const itemQuality of getTryQualityList(quality ?? appSetting['player.playQuality'], currentMusicInfo, quality != null)) {
+      const cachedUrl = await getStoreMusicUrl(currentMusicInfo, itemQuality)
       if (cachedUrl) {
-        setLastTryQuality(musicInfo.id, itemQuality)
+        setLastTryQuality(currentMusicInfo.id, itemQuality)
         return cachedUrl
       }
     }
   }
 
-  return handleGetOnlineMusicUrl({ musicInfo, quality, onToggleSource, isRefresh, allowToggleSource }).then(({ url, quality: targetQuality, musicInfo: targetMusicInfo, isFromCache }) => {
-    setLastTryQuality(musicInfo.id, targetQuality)
-    if (targetMusicInfo.id != musicInfo.id && !isFromCache && !isMusicFreeSource(targetMusicInfo.source)) void saveMusicUrl(targetMusicInfo, targetQuality, url)
-    if (!isMusicFreeSource(musicInfo.source) && !isMusicFreeSource(targetMusicInfo.source)) void saveMusicUrl(musicInfo, targetQuality, url)
+  return handleGetOnlineMusicUrl({ musicInfo: currentMusicInfo, quality, onToggleSource, isRefresh, allowToggleSource }).then(({ url, quality: targetQuality, musicInfo: targetMusicInfo, isFromCache }) => {
+    setLastTryQuality(currentMusicInfo.id, targetQuality)
+    if (targetMusicInfo.id != currentMusicInfo.id && !isFromCache && !isMusicFreeSource(targetMusicInfo.source)) void saveMusicUrl(targetMusicInfo, targetQuality, url)
+    if (!isMusicFreeSource(currentMusicInfo.source) && !isMusicFreeSource(targetMusicInfo.source)) void saveMusicUrl(currentMusicInfo, targetQuality, url)
     return url
   })
 }

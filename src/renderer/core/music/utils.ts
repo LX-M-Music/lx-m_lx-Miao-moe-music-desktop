@@ -194,7 +194,9 @@ export const getTryQualityList = (highQuality: LX.Quality, musicInfo: LX.Music.M
       .filter(q => {
         if (list) {
           if (!list.includes(q)) return false
-          if ((q === 'master' || q === 'atmos_plus' || q === 'atmos' || q === 'hires') && !musicInfo.meta._qualitys.flac24bit &&
+          if ((q === 'master' || q === 'atmos_plus' || q === 'atmos' || q === 'hires') &&
+            !musicInfo.meta._qualitys[q] &&
+            !musicInfo.meta._qualitys.flac24bit &&
             !(explicitQuality && q === 'master' && musicInfo.meta._qualitys.flac)) return false
           return true
         }
@@ -241,6 +243,10 @@ const requestOnlineMusicUrl = async(musicInfo: LX.Music.MusicInfoOnline, quality
 const getCachedOnlineUrl = async(musicInfo: LX.Music.MusicInfoOnline, quality: LX.Quality) => isMusicFreeSource(musicInfo.source) ? null : getStoreMusicUrl(musicInfo, quality)
 
 export const getMaxQuality = (musicInfo: LX.Music.MusicInfoOnline, sourceQualityList: readonly string[]): LX.Quality => {
+  // 详情接口补全后，_qualitys 会带上这首歌真实存在的 master/atmos 档位
+  for (const q of EXTRA_QUALITY_TIERS) {
+    if (musicInfo.meta._qualitys[q] && sourceQualityList.includes(q)) return q as LX.Quality
+  }
   if (musicInfo.meta._qualitys.flac24bit) {
     for (const q of EXTRA_QUALITY_TIERS) {
       if (sourceQualityList.includes(q)) return q as LX.Quality

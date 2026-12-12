@@ -54,6 +54,8 @@ export const getMusicType = (musicInfo: LX.Music.MusicInfoOnline, type: LX.Quali
   for (const type of rangeType) {
     if (type === 'master' || type === 'atmos_plus' || type === 'atmos' || type === 'hires') {
       if (!list.includes(type)) continue
+      // 详情接口确认过的档位直接采用，不再要求歌曲带 24bit 标记
+      if (musicInfo.meta._qualitys[type]) return type
       if (musicInfo.meta._qualitys.flac24bit) return type
       if (type === 'master' && musicInfo.meta._qualitys.flac) return type
     } else if (Boolean(musicInfo.meta._qualitys[type]) || list.includes(type)) {
