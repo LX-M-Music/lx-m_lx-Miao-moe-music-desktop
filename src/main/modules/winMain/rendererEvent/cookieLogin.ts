@@ -4,7 +4,7 @@ import path from 'node:path'
 import { chromium, type BrowserContext } from 'playwright-core'
 import { mainHandle } from '@common/mainIpc'
 import { WIN_MAIN_RENDERER_EVENT_NAME } from '@common/ipcNames'
-import { COOKIE_LOGIN_DEFINITIONS, getRelevantCookies, hasLoginState, isLoginPage, isMusicSource, loginStorageScript, serializeCookies, type CookieLoginDefinition, type MusicSource } from '@common/cookieLogin'
+import { COOKIE_LOGIN_DEFINITIONS, getRelevantCookies, hasLoginState, isLoginPage, isMusicSource, loginStorageScript, serializeCookies, waitForQQRenewalFields, type CookieLoginDefinition, type MusicSource } from '@common/cookieLogin'
 import { createFirefoxLoginBrowser } from './cookieLoginFirefox'
 
 export { COOKIE_LOGIN_DEFINITIONS, getRelevantCookies, hasLoginState, isLoginPage, isMusicSource, loginStorageScript, serializeCookies }
@@ -84,6 +84,7 @@ const loginWithBrowser = async(source: MusicSource): Promise<CookieLoginResult> 
       await page.goto(definition.url, { waitUntil: 'domcontentloaded', timeout: 30_000 })
     }
     const deadline = Date.now() + 5 * 60 * 1000
+    let qqSeenAt = 0
     while (Date.now() < deadline) {
       if (browserClosed || (firefoxContext?.isClosed() ?? false) || (chromiumContext ? !chromiumContext.pages().length : false)) throw new Error('[COOKIE_LOGIN_CANCELLED] 登录窗口已关闭')
       const cookies = getRelevantCookies(await (firefoxContext?.cookies() ?? chromiumContext!.cookies()), definition)
@@ -99,7 +100,10 @@ const loginWithBrowser = async(source: MusicSource): Promise<CookieLoginResult> 
         // Authentication redirects may add the final cookies after the first match.
         const finalCookies = getRelevantCookies(await (firefoxContext?.cookies() ?? chromiumContext!.cookies()), definition)
         const finalStorage = await (firefoxContext?.storage(definition) ?? getRelevantStorage(chromiumContext!, definition))
-        if (hasLoginState(finalCookies, finalStorage, definition)) return { cookie: serializeCookies(finalCookies, finalStorage), ...(playlists ? { playlists } : {}) }
+        if (hasLoginState(finalCookies, finalStorage, definition)) {
+          const cookie = serializeCookies(finalCookies, finalStorage)
+          if (source !== 'tx' || !waitForQQRenewalFields(cookie, qqSeenAt ||= Date.now())) return { cookie, ...(playlists ? { playlists } : {}) }
+        }
       }
       await wait(1_000)
     }

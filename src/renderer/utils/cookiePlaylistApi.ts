@@ -1,3 +1,6 @@
+import { parseQQWebCookie, qqWebRequestCookie } from '@common/qqWebCookie'
+import { QQAuthenticationError, withQQReadOnlyRetry } from './qqAccount'
+import { getQQLoginContext } from './ipc'
 import { errorForTransport } from '@common/utils/errorMessage'
 import {
   getCookie,
@@ -19,7 +22,12 @@ interface FetchResponse {
 }
 
 export const fetchResponse = async(url: string, options: Record<string, any> = { method: 'get' }): Promise<FetchResponse> => {
-  const response: FetchResponse = await (httpFetch(url, options) as any).promise
+  const response: FetchResponse = await (httpFetch(url, options) as any).promise.catch((error: unknown) => {
+    // A transport error may carry request options; do not expose those for authenticated QQ traffic.
+    if (options.qqAuth) throw new Error('QQ 音乐请求失败，请检查网络后重试')
+    throw error
+  })
+  if (options.qqAuth && response.statusCode === 401) throw new QQAuthenticationError()
   if (response.statusCode < 200 || response.statusCode >= 300) throw new Error(`cookie api: HTTP ${response.statusCode}`)
   return response
 }
@@ -109,12 +117,16 @@ const getWySongs = async(cookie: string, id: string): Promise<LX.Music.MusicInfo
 }
 
 const getTxPlaylists = async(cookie: string): Promise<RemotePlaylist[]> => {
-  const uin = (getCookieValue(cookie, 'uin') ?? getCookieValue(cookie, 'wxuin') ?? '').match(/\d+/)?.[0]
+  const uin = parseQQWebCookie(cookie).accountId
   if (!uin) throw new Error('tx cookie: missing uin')
-  const url = `https://c.y.qq.com/rsc/fcgi-bin/fcg_user_created_diss?cv=4747474&ct=24&format=json&inCharset=utf-8&outCharset=utf-8&notice=0&platform=yqq.json&needNewCode=1&uin=${uin}&hostuin=${uin}&sin=0&size=1000&ein=1000`
+  const url = `https://c.y.qq.com/rsc/fcgi-bin/fcg_user_created_diss?cv=4747474&ct=24&format=json&inCharset=utf-8&outCharset=utf-8&notice=0&platform=yqq.json&needNewCode=1&uin=${encodeURIComponent(uin)}&hostuin=${encodeURIComponent(uin)}&sin=0&size=1000&ein=1000`
   const { body } = await fetchResponse(url, {
-    headers: { Cookie: cookie, Origin: 'https://y.qq.com', Referer: 'https://y.qq.com/' },
+    qqAuth: true,
+    sensitive: true,
+    follow_max: 0,
+    headers: { Cookie: qqWebRequestCookie(cookie), Origin: 'https://y.qq.com', Referer: 'https://y.qq.com/' },
   })
+  if (body?.code === 1000) throw new QQAuthenticationError()
   const playlists = body?.data?.disslist
   if (body?.code !== 0 || !Array.isArray(playlists)) throw new Error('tx: failed to load playlists')
   return playlists
@@ -126,8 +138,12 @@ const getTxPlaylists = async(cookie: string): Promise<RemotePlaylist[]> => {
 
 const getTxSongs = async(cookie: string, id: string): Promise<LX.Music.MusicInfo[]> => {
   const { body } = await fetchResponse(musicSdk.tx.songList.getListDetailUrl(id), {
-    headers: { Cookie: cookie, Origin: 'https://y.qq.com', Referer: `https://y.qq.com/n/ryqq/playlist/${id}` },
+    qqAuth: true,
+    sensitive: true,
+    follow_max: 0,
+    headers: { Cookie: qqWebRequestCookie(cookie), Origin: 'https://y.qq.com', Referer: `https://y.qq.com/n/ryqq/playlist/${id}` },
   })
+  if (body?.code === 1000) throw new QQAuthenticationError()
   const songs = body?.cdlist?.[0]?.songlist
   if (body?.code !== 0 || !Array.isArray(songs)) throw new Error('tx: failed to load playlist songs')
   return deduplicationList(musicSdk.tx.songList.filterListDetail(songs).map(toNewMusicInfo))
@@ -351,7 +367,7 @@ const getPagedSdkSongs = async(source: 'kw', id: string): Promise<LX.Music.Music
 export const getRemotePlaylists = async(source: CookieSource, cookie: string, captured?: RemotePlaylist[]): Promise<RemotePlaylist[]> => {
   switch (source) {
     case 'wy': return getWyPlaylists(cookie)
-    case 'tx': return getTxPlaylists(cookie)
+    case 'tx': return withQQReadOnlyRetry(cookie, getTxPlaylists)
     case 'kg': return getKgPlaylists(cookie)
     case 'kw': return getKwPlaylists(cookie)
     case 'mg': return getMgPlaylists(cookie, captured)
@@ -367,7 +383,8 @@ export const checkCookiePlaylists = async(source: CookieSource): Promise<CookieP
     const playlists = await getRemotePlaylists(source, cookie)
     return { source, status: 'success', listCount: playlists.length }
   } catch (error) {
-    const status = error instanceof CookieLoginError ? 'login_expired' : 'failed'
+    const qqExpired = source === 'tx' && error instanceof QQAuthenticationError && (await getQQLoginContext().catch(() => undefined))?.state === 'expired'
+    const status = error instanceof CookieLoginError || qqExpired ? 'login_expired' : 'failed'
     return { source, status, listCount: 0, message: errorForTransport(error).message }
   }
 }
@@ -375,7 +392,7 @@ export const checkCookiePlaylists = async(source: CookieSource): Promise<CookieP
 export const getRemoteSongs = async(source: CookieSource, cookie: string, playlist: RemotePlaylist): Promise<LX.Music.MusicInfo[]> => {
   switch (source) {
     case 'wy': return getWySongs(cookie, playlist.id)
-    case 'tx': return getTxSongs(cookie, playlist.id)
+    case 'tx': return withQQReadOnlyRetry(cookie, async credential => getTxSongs(credential, playlist.id))
     case 'kg': return getKgSongs(cookie, playlist.id)
     case 'kw': return getPagedSdkSongs('kw', playlist.id)
     case 'mg': return getMgSongs(cookie, playlist.id)

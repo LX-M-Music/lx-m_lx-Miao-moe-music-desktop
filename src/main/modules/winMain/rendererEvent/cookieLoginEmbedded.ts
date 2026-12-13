@@ -3,7 +3,7 @@ import path from 'node:path'
 import { mainHandle } from '@common/mainIpc'
 import { WIN_MAIN_RENDERER_EVENT_NAME } from '@common/ipcNames'
 import { registerCookieLoginWindow } from '@main/utils/cookieLoginWindow'
-import { COOKIE_LOGIN_DEFINITIONS, getRelevantCookies, hasLoginState, isLoginPage, isMusicSource, loginStorageScript, serializeCookies, type CookieLoginDefinition, type MusicSource } from '@common/cookieLogin'
+import { COOKIE_LOGIN_DEFINITIONS, getRelevantCookies, hasLoginState, isLoginPage, isMusicSource, loginStorageScript, serializeCookies, waitForQQRenewalFields, type CookieLoginDefinition, type MusicSource } from '@common/cookieLogin'
 import { loginCookieInBrowser, miguPlaylistsScript, parseMiguPlaylists, type CookieLoginResult } from './cookieLogin'
 
 const SOURCE_TITLES: Record<MusicSource, string> = { wy: '登录网易云音乐', tx: '登录 QQ 音乐', kg: '登录酷狗音乐', kw: '登录酷我音乐', mg: '登录咪咕音乐' }
@@ -111,6 +111,7 @@ const loginEmbedded = async(source: MusicSource): Promise<CookieLoginResult> => 
       win.webContents.on('did-fail-load', (_event, code, description, _url, mainFrame) => {
         if (mainFrame && code !== -3 && !switching) finish(undefined, new Error('[COOKIE_LOGIN_PAGE_FAILED] 登录页面加载失败：' + description))
       })
+      let qqSeenAt = 0
       const poll = async() => {
         if (settled || switching || polling) return
         polling = true
@@ -127,7 +128,10 @@ const loginEmbedded = async(source: MusicSource): Promise<CookieLoginResult> => 
           if (settled || switching) return
           const finalCookies = getRelevantCookies(await ses.cookies.get({}), definition)
           const finalStorage = await getRelevantStorage(windows, definition)
-          if (hasLoginState(finalCookies, finalStorage, definition)) finish({ cookie: serializeCookies(finalCookies, finalStorage), ...(playlists ? { playlists } : {}) })
+          if (hasLoginState(finalCookies, finalStorage, definition)) {
+            const cookie = serializeCookies(finalCookies, finalStorage)
+            if (source !== 'tx' || !waitForQQRenewalFields(cookie, qqSeenAt ||= Date.now())) finish({ cookie, ...(playlists ? { playlists } : {}) })
+          }
         } catch { /* A navigating frame can disappear; retry on the next poll. */ } finally {
           // No other poll can enter while this attempt owns the flag.
           // eslint-disable-next-line require-atomic-updates

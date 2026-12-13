@@ -175,7 +175,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from '@common/utils/vueTools'
+import { computed, onMounted, ref, watch } from '@common/utils/vueTools'
 import { useRouter, useRoute } from '@common/utils/vueRouter'
 import { feedSources, feeds, feedLoading, feedError, initHomeFeed, getAndSetHomeFeed } from '@renderer/store/home'
 import { COOKIE_SOURCES, SOURCE_NAME, getCookie, type CookieSource } from '@renderer/utils/cookieManager'
@@ -362,6 +362,10 @@ const handleLoginChanged = (source: CookieSource) => {
   refreshLoginStatus()
   void getAndSetHomeFeed(source, true)
 }
+
+watch(() => loginStatus.tx, (state, previous) => {
+  if (state === 'valid' && previous !== 'valid') void getAndSetHomeFeed('tx', true)
+})
 
 onMounted(async() => {
   await initHomeFeed()

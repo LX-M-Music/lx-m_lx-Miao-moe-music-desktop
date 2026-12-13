@@ -1,3 +1,5 @@
+import { parseQQWebCookie } from './qqWebCookie'
+
 export type MusicSource = 'wy' | 'tx' | 'kg' | 'kw' | 'mg'
 
 export interface CookieLoginDefinition {
@@ -12,7 +14,11 @@ export interface LoginCookie { name: string, value: string, domain?: string }
 
 export const COOKIE_LOGIN_DEFINITIONS: Record<MusicSource, CookieLoginDefinition> = {
   wy: { url: 'https://music.163.com/', domains: ['163.com'], cookieGroups: [['MUSIC_U']] },
-  tx: { url: 'https://y.qq.com/', domains: ['qq.com'], cookieGroups: [['uin', 'qqmusic_key'], ['wxuin', 'qqmusic_key']] },
+  tx: {
+    url: 'https://y.qq.com/',
+    domains: ['qq.com'],
+    cookieGroups: [['qqmusic_uin', 'qqmusic_key'], ['uin', 'qqmusic_key'], ['wxuin', 'qqmusic_key'], ['qqmusic_uin', 'qm_keyst'], ['uin', 'qm_keyst'], ['wxuin', 'qm_keyst']],
+  },
   kg: { url: 'https://www.kugou.com/', domains: ['kugou.com'], cookieGroups: [['KuGoo']] },
   kw: { url: 'https://www.kuwo.cn/', domains: ['kuwo.cn'], cookieGroups: [['userid']] },
   mg: {
@@ -35,11 +41,24 @@ export const isLoginPage = (url: string, definition: CookieLoginDefinition) => {
   try { const parsed = new URL(url); return /^https?:$/.test(parsed.protocol) && matchesLoginDomain(parsed.hostname, definition) } catch { return false }
 }
 
-export const getRelevantCookies = (cookies: LoginCookie[], definition: CookieLoginDefinition) => cookies.filter(cookie => matchesLoginDomain(cookie.domain ?? '', definition))
+const qqMusicCookieHosts = new Set(['y.qq.com', 'u.y.qq.com', 'u6.y.qq.com', 'c.y.qq.com'])
+const qqMusicRootCookieFields = /^(?:qqmusic_\w+|qm_keyst|uin|wxuin|euin|tmelogintype|login_type|psrf_\w+|key_expires_in)$/i
+export const getRelevantCookies = (cookies: LoginCookie[], definition: CookieLoginDefinition) => {
+  if (definition !== COOKIE_LOGIN_DEFINITIONS.tx) return cookies.filter(cookie => matchesLoginDomain(cookie.domain ?? '', definition))
+  const relevant: LoginCookie[] = []
+  for (const cookie of cookies) {
+    const domain = cookie.domain?.replace(/^\./, '').toLowerCase()
+    if (domain === 'qq.com' && qqMusicRootCookieFields.test(cookie.name)) relevant.push(cookie)
+    else if (domain && qqMusicCookieHosts.has(domain)) relevant.push(cookie)
+  }
+  // Prefer Music-scoped cookies over duplicates inherited from the root domain.
+  return relevant.sort((a, b) => Number(a.domain?.replace(/^\./, '').toLowerCase() !== 'qq.com') - Number(b.domain?.replace(/^\./, '').toLowerCase() !== 'qq.com'))
+}
 const hasValue = (value: string | undefined) => !!value?.trim() && !/^(?:null|undefined|false)$/i.test(value.trim())
 const hasUserId = (value: string | undefined) => !!value && /^o?\d+$/.test(value) && /[1-9]/.test(value)
 
 export const hasLoginState = (cookies: LoginCookie[], storage: Map<string, string>, definition: CookieLoginDefinition) => {
+  if (definition === COOKIE_LOGIN_DEFINITIONS.tx) return parseQQWebCookie(serializeCookies(cookies, storage)).complete
   const values = new Map(cookies.filter(cookie => hasValue(cookie.value)).map(cookie => [cookie.name, cookie.value]))
   for (const [name, value] of storage) if (hasValue(value)) values.set(name, value)
   return [...definition.cookieGroups, ...(definition.storageGroups ?? [])].some(group => group.every(name => {
@@ -76,3 +95,8 @@ export const loginStorageScript = (definition: CookieLoginDefinition) => `JSON.s
   }
   return values;
 })())`
+
+export const waitForQQRenewalFields = (cookie: string, seenAt: number) => {
+  const credential = parseQQWebCookie(cookie)
+  return credential.platform === 'qq' && !credential.canRenew && Date.now() - seenAt < 3_000
+}

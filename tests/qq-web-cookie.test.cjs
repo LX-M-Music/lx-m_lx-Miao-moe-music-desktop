@@ -1,0 +1,265 @@
+const assert = require('node:assert/strict')
+const { createHash } = require('node:crypto')
+const { EventEmitter } = require('node:events')
+const { test } = require('node:test')
+const loader = require('./helpers/load-typescript.cjs')
+const { parseQQWebCookie, normalizeQQWebCookie } = loader()('src/common/qqWebCookie.ts')
+const { createQQAccountCoordinator } = loader()('src/main/modules/qqAccount/coordinator.ts')
+
+const now = 1760000000000
+const fake = {
+  a: 'qqmusic_uin=90071992547409931234; qqmusic_key=sentinel_key; psrf_qqopenid=sentinel_open; psrf_qqaccess_token=sentinel_access; psrf_qqrefresh_token=sentinel_refresh; extra=left=right&x=y',
+  b: 'uin=8; qm_keyst=sentinel_account_b',
+  wx: 'uin=7; wxuin=18446744073709551615; qqmusic_key=W_X_sentinel_key; psrf_qqopenid=old; psrf_qqaccess_token=old; psrf_qqrefresh_token=old',
+}
+const next = fake.a.replace('sentinel_key', 'new_key')
+const timeCookie = (offset = 0) => fake.a + '; psrf_musickey_createtime=' + (now + offset) / 1000
+const deferred = () => {
+  let resolve
+  const promise = new Promise(r => { resolve = r })
+  return { promise, resolve }
+}
+const tick = async() => new Promise(resolve => setImmediate(resolve))
+
+test('compatible cookie parsing keeps long IDs, aliases, original field names and opaque values', () => {
+  const parsed = parseQQWebCookie('Cookie: ' + fake.a + '; qqmusic_key=opaque==&more=1; qqmusic_key= ; psrf_access_token_expiresAt=10')
+  assert.equal(parsed.accountId, '90071992547409931234')
+  assert.equal(parsed.key, 'opaque==&more=1')
+  assert.equal(parsed.get('extra'), 'left=right&x=y')
+  assert.equal(parsed.get('PSRF_access_token_expiresat'), '10')
+  assert.equal(parsed.canRenew, true)
+  assert.equal(parseQQWebCookie('uin=o000007; qm_keyst=sentinel').accountId, '7')
+  assert.equal(parseQQWebCookie('uin=8; qm_keyst=false').complete, false)
+  assert.equal(normalizeQQWebCookie('Cookie: uin=8; qm_keyst=unused; qm_keyst=valid=='), 'uin=8; qm_keyst=valid==')
+  assert.equal(parseQQWebCookie(fake.wx).accountId, '18446744073709551615')
+  assert.equal(parseQQWebCookie(fake.wx).platform, 'wechat')
+  assert.equal(parseQQWebCookie(fake.wx).canRenew, false)
+})
+
+test('web capture excludes unrelated QQ root cookies and keeps music-scoped refresh fields', () => {
+  const { getRelevantCookies, COOKIE_LOGIN_DEFINITIONS } = loader()('src/common/cookieLogin.ts')
+  const items = [
+    { name: 'qqmusic_key', value: 'music', domain: '.y.qq.com' },
+    { name: 'qqmusic_key', value: 'root', domain: '.qq.com' },
+    { name: 'skey', value: 'sentinel_sso', domain: '.qq.com' },
+    { name: 'psrf_qqrefresh_token', value: 'refresh', domain: 'u.y.qq.com' },
+    { name: 'uin', value: 'unrelated', domain: 'weibo.qq.com' },
+  ]
+  assert.deepEqual(getRelevantCookies(items, COOKIE_LOGIN_DEFINITIONS.tx).map(x => x.value), ['root', 'music', 'refresh'])
+})
+
+function fixture({ cookie = fake.a, verify = async() => 'valid', renew = async() => ({ cookie: next }) } = {}) {
+  let current = { version: 0, cookie, pending: false }
+  let time = now
+  const writes = []
+  const logs = []
+  const seen = []
+  let renewCount = 0
+  const service = createQQAccountCoordinator({
+    read: () => current,
+    verify,
+    renew: async value => { renewCount++; return renew(value) },
+    persist: async(expected, updated) => {
+      if (current.version !== expected.version || current.cookie !== expected.cookie) return false
+      writes.push(updated)
+      current = { ...current, cookie: updated }
+      return true
+    },
+    notify: state => seen.push(state),
+    log: entry => logs.push(entry),
+    now: () => time,
+  })
+  return {
+    ...service, writes, logs, seen,
+    move: cookie => { current = { cookie, version: current.version + 1, pending: false } },
+    advance: ms => { time += ms },
+    renewCount: () => renewCount,
+    currentCookie: () => current.cookie,
+  }
+}
+
+test('startup verifies a fresh credential, scheduled check renews once and publishes persisted result', async() => {
+  const f = fixture({ cookie: timeCookie() })
+  await f.check('startup')
+  await f.check('foreground')
+  assert.equal(f.getSnapshot().state, 'valid')
+  assert.equal(f.renewCount(), 0)
+  f.advance(24 * 3600_000)
+  const a = f.check('timer')
+  const b = f.check('auth')
+  assert.equal(a, b)
+  await Promise.all([a, b])
+  assert.equal(f.renewCount(), 1)
+  assert.equal(f.currentCookie(), next)
+  assert.equal(f.writes.length, 1)
+  assert.equal(f.getSnapshot().state, 'valid')
+  assert(!/sentinel|new_key/.test(JSON.stringify(f.logs)))
+})
+
+test('server music-key deadline governs schedule; OAuth access expiry is not the music-key expiry', async() => {
+  const f = fixture({ cookie: timeCookie() + '; psrf_musickey_expiresAt=1760080000; psrf_access_token_expiresAt=1' })
+  await f.check('startup')
+  assert.equal(f.renewCount(), 0)
+  f.advance(80000 * 1000 - 3600_000)
+  await f.check('timer')
+  assert.equal(f.renewCount(), 1)
+})
+
+test('transport failure preserves existing credential, avoids false expired state, respects 30 min backoff', async() => {
+  const f = fixture({ verify: async() => 'invalid', renew: async() => { throw new Error('sentinel_transport_secret') } })
+  await f.check('startup')
+  assert.equal(f.getSnapshot().state, 'unverified')
+  assert.equal(f.currentCookie(), fake.a)
+  await f.check('auth')
+  assert.equal(f.renewCount(), 1)
+  f.advance(30 * 60_000)
+  await f.check('foreground')
+  assert.equal(f.renewCount(), 2)
+  assert(!/sentinel/.test(JSON.stringify(f.logs)))
+})
+
+test('expired is reported only on identity rejection with no renewal or a conclusive renewal rejection', async() => {
+  const f = fixture({ verify: async() => 'invalid', renew: async() => 'declined' })
+  await f.check('startup')
+  assert.equal(f.getSnapshot().state, 'expired')
+  const wx = fixture({ cookie: fake.wx, verify: async() => 'invalid' })
+  await wx.check('startup')
+  assert.equal(wx.renewCount(), 0)
+  assert.equal(wx.getSnapshot().state, 'expired')
+})
+
+for (const destinations of [[fake.b], [fake.b, fake.a], ['']]) {
+  for (const last of [{ cookie: next }, 'declined']) {
+    test('old async result cannot change new session ' + destinations.map(x => x === fake.a ? 'A' : x ? 'B' : 'logout').join(' → ') + ' (' + (typeof last === 'string' ? 'failure' : 'success') + ')', async() => {
+      const pending = deferred()
+      const f = fixture({ renew: async() => pending.promise })
+      const old = f.check('startup')
+      await tick()
+      destinations.forEach(f.move)
+      const state = f.getSnapshot()
+      pending.resolve(last)
+      assert.equal(await old, false)
+      assert.equal(f.writes.length, 0)
+      assert.equal(f.getSnapshot(), state)
+    })
+  }
+}
+
+test('refresh protocol does not round musicid, preserves opaque fields and discards inherited expiry on rotation', async() => {
+  const requests = []
+  let answer = { statusCode: 200, body: { code: 0, req_0: { code: 0, data: { musickey: 'sample=1&2', musickeyCreateTime: now / 1000, keyExpiresIn: 100 } } } }
+  const protocolLogs = []
+  const { renewQQWebCookie, verifyQQWebIdentity } = loader({
+    '@common/utils': { log: { info: (...entry) => protocolLogs.push(entry) } },
+    '@common/utils/request': { request: async(url, options) => {
+      requests.push({ url, options })
+      return { ...answer, raw: Buffer.from(answer.raw ?? JSON.stringify(answer.body)) }
+    } },
+  })('src/main/modules/qqAccount/protocol.ts')
+  const input = timeCookie(-1000) + '; key_expires_in=1; psrf_access_token_expiresAt=17'
+  const { cookie } = await renewQQWebCookie(input)
+  const request = requests[0]
+  assert.equal(request.url, 'https://u.y.qq.com/cgi-bin/musicu.fcg')
+  assert.equal(request.options.maxRedirect, 0)
+  assert.equal(request.options.retryNum, 0)
+  assert.match(request.options.text, /"musicid":90071992547409931234,/)
+  assert.equal(JSON.parse(request.options.text).req_0.param.str_musicid, '90071992547409931234')
+  const parsed = parseQQWebCookie(cookie)
+  assert.equal(parsed.key, 'sample=1&2')
+  assert.equal(parsed.get('qm_keyst'), 'sample=1&2')
+  assert.equal(parsed.get('extra'), 'left=right&x=y')
+  assert.equal(parsed.get('psrf_qqrefresh_token'), 'sentinel_refresh')
+  assert.equal(parsed.get('key_expires_in'), '')
+  assert.equal(parsed.get('psrf_musickey_expiresAt'), String(now / 1000 + 100))
+  answer = { statusCode: 200, body: { code: 0, req_0: { code: 0, data: { musickey: 'third' } } } }
+  const { cookie: rotated } = await renewQQWebCookie(cookie)
+  assert.equal(parseQQWebCookie(rotated).get('psrf_musickey_expiresAt'), '')
+  answer = { statusCode: 200, body: { code: 0, req_0: { code: 0, data: { info: { uin: '90071992547409931234', nick: 'Fake user' } } } } }
+  assert.equal(await verifyQQWebIdentity(cookie), 'valid')
+  answer = { statusCode: 200, raw: String.raw`{"code":0,"req_0":{"code":0,"data":{"info":{"uin":18446744073709551615,"nick":"Fresh \"fake\" user"}}}}` }
+  assert.equal(await verifyQQWebIdentity(fake.wx), 'valid')
+  answer = { statusCode: 200, body: { code: 0, req_0: { code: 0, data: { info: { uin: '7', nick: 'Fake user' } } } } }
+  assert.equal(await verifyQQWebIdentity(cookie), 'mismatch')
+  answer = { statusCode: 200, body: { code: 0, req_0: { code: 1000 } } }
+  assert.equal(await verifyQQWebIdentity(cookie), 'invalid')
+  answer = { statusCode: 200, body: { code: 0, req_0: { code: 0 } } }
+  assert.equal(await renewQQWebCookie(cookie), 'unknown')
+  assert(!/sentinel|Fake user/.test(JSON.stringify(protocolLogs)))
+})
+
+test('read-only retry runs once after successful renewal; an unknown result never replays', async() => {
+  const dig = s => createHash('sha256').update(s).digest('hex')
+  let cookie = fake.a
+  let response = 'valid'
+  const current = () => ({ version: 1, state: 'valid', cookieTag: dig(cookie), pending: false })
+  const { withQQReadOnlyRetry, QQAuthenticationError } = loader({
+    './ipc': {
+      getQQLoginContext: async() => current(),
+      reportQQAuthFailure: async() => {
+        cookie = next
+        return { ...current(), state: response }
+      },
+    },
+    './cookieManager': { getCookie: () => cookie },
+  })('src/renderer/utils/qqAccount.ts')
+  let tries = 0
+  const read = async value => {
+    tries++
+    if (value === fake.a) throw new QQAuthenticationError()
+    return value
+  }
+  assert.equal(await withQQReadOnlyRetry(fake.a, read), next)
+  assert.equal(tries, 2)
+  cookie = fake.a
+  response = 'unverified'
+  await assert.rejects(() => withQQReadOnlyRetry(fake.a, read), QQAuthenticationError)
+  assert.equal(tries, 3)
+})
+
+test('a pending or replaced QQ session cannot send a stale read', async() => {
+  const dig = s => createHash('sha256').update(s).digest('hex')
+  const start = { version: 1, pending: true, cookieTag: dig(fake.a) }
+  const { withQQReadOnlyRetry } = loader({
+    './ipc': { getQQLoginContext: async() => start },
+    './cookieManager': { getCookie: () => fake.b },
+  })('src/renderer/utils/qqAccount.ts')
+  const read = async() => { assert.fail('stale cookie was dispatched') }
+  await assert.rejects(withQQReadOnlyRetry(fake.a, read), /登录信息已改变/)
+  start.pending = false
+  start.cookieTag = dig(fake.b)
+  await assert.rejects(withQQReadOnlyRetry(fake.a, read), /登录信息已改变/)
+})
+
+test('settings guard rejects A → B → A before either queued mutation commits', async() => {
+  let current = { 'cookie.tx': fake.a }
+  let jobs = []
+  const { Event } = loader({
+    events: { EventEmitter },
+    '@common/utils': { log: { error() {} } },
+    '@main/utils': {
+      updateSetting: async(setting, _init, guard) => new Promise(resolve => jobs.push(() => {
+        const applied = !guard || guard(current)
+        const before = current
+        if (applied) current = { ...current, ...setting }
+        const keys = current['cookie.tx'] === before['cookie.tx'] ? [] : ['cookie.tx']
+        resolve({ setting: current, updatedSettingKeys: keys, updatedSetting: keys.length ? setting : {}, applied })
+      })),
+    },
+  })('src/main/event/AppEvent.ts')
+  const original = global.lx
+  global.lx = { appSetting: current }
+  try {
+    const app = new Event()
+    const a = app.qqCredential()
+    const renewing = app.update_config({ 'cookie.tx': next }, snapshot => snapshot['cookie.tx'] === a.cookie && app.qqCredential().version === a.version)
+    const user1 = app.update_config({ 'cookie.tx': fake.b })
+    const user2 = app.update_config({ 'cookie.tx': fake.a })
+    assert.equal(app.qqCredential().pending, true)
+    jobs.forEach(commit => commit())
+    const [accepted] = await Promise.all([renewing, user1, user2])
+    assert.equal(accepted, false)
+    assert.equal(app.qqCredential().version, a.version + 2)
+    assert.equal(app.qqCredential().pending, false)
+    assert.equal(app.qqCredential().cookie, fake.a)
+  } finally { global.lx = original }
+})

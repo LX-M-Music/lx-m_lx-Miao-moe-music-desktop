@@ -5,6 +5,7 @@ import * as hotKeys from '@common/hotKey'
 import { APP_EVENT_NAMES, DATA_KEYS, DEFAULT_SETTING } from '@common/constants'
 import { clearArtworkCache, getArtworkCacheSize } from './artworkStorage'
 import type { WindowState } from '@common/config'
+import type { QQLoginContext, QQLoginSnapshot } from '@common/qqWebCookie'
 
 type RemoveListener = () => void
 
@@ -22,6 +23,14 @@ export const onSettingChanged = (listener: LX.IpcRendererEventListenerParams<Par
   return () => {
     rendererOff(WIN_MAIN_RENDERER_EVENT_NAME.on_config_change, listener)
   }
+}
+
+export const getQQLoginContext = async() => rendererInvoke<QQLoginContext>(WIN_MAIN_RENDERER_EVENT_NAME.qq_login_status)
+export const reportQQAuthFailure = async(context: Pick<QQLoginContext, 'version' | 'cookieTag'>) =>
+  rendererInvoke<typeof context, QQLoginContext | null>(WIN_MAIN_RENDERER_EVENT_NAME.qq_login_auth_failed, context)
+export const onQQLoginChanged = (listener: LX.IpcRendererEventListenerParams<QQLoginSnapshot>): RemoveListener => {
+  rendererOn(WIN_MAIN_RENDERER_EVENT_NAME.qq_login_changed, listener)
+  return () => { rendererOff(WIN_MAIN_RENDERER_EVENT_NAME.qq_login_changed, listener) }
 }
 
 export interface CookieLoginResult {

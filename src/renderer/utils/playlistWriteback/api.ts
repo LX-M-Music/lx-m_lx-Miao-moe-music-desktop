@@ -1,6 +1,8 @@
+import { parseQQWebCookie, qqWebRequestCookie } from '@common/qqWebCookie'
+import { QQAuthenticationError, qqCookieTag, recoverQQCredential } from '../qqAccount'
 import { getCookie, getCookieValue } from '../cookieManager'
 import { CookieLoginError, fetchResponse, getKugouAuth, getRemotePlaylists, requestKugou, wyEapiRequest } from '../cookiePlaylistApi'
-import { updateSetting } from '../ipc'
+import { getQQLoginContext, updateSetting } from '../ipc'
 import { queuePlatformRequest } from '../syncQueue'
 import { WritebackError, type LocalPlaylist, type RemoteSession, type Snapshot, type Track, type WritebackSource } from './types'
 
@@ -34,9 +36,13 @@ export const openRemotePlaylist = async(local: LocalPlaylist): Promise<RemoteSes
     guard()
     if (getCookie(source) !== cookie) throw new WritebackError('login')
   }
-  const request = async(url: string, options: Record<string, any> = {}) => {
+  const request = async(url: string, options: Record<string, any> = {}, beforeSend?: () => Promise<void>) => {
     assertActive()
-    return queuePlatformRequest(source, async() => { assertActive(); return fetchResponse(url, { ...options, timeout: 15000 }) })
+    return queuePlatformRequest(source, async() => {
+      await beforeSend?.()
+      assertActive()
+      return fetchResponse(url, { ...options, timeout: 15000 })
+    })
   }
   const batches = async<T>(items: T[], action: (batch: T[]) => Promise<void>, size = 100) => {
     for (let offset = 0; offset < items.length; offset += size) {
@@ -95,24 +101,40 @@ export const openRemotePlaylist = async(local: LocalPlaylist): Promise<RemoteSes
   }
 
   if (source === 'tx') {
-    const ownerId = (getCookieValue(cookie, 'uin') ?? getCookieValue(cookie, 'wxuin') ?? '').match(/\d+/)?.[0]
-    const key = getCookieValue(cookie, 'qqmusic_key')
+    const { accountId: ownerId, key, platform } = parseQQWebCookie(cookie)
     if (!ownerId || !key) throw new WritebackError('login')
+    const auth = await getQQLoginContext()
+    if (auth.pending || auth.cookieTag !== qqCookieTag(cookie)) throw new WritebackError('login')
     // This endpoint is specifically the current user's created lists, excluding subscriptions.
     const own = await queuePlatformRequest(source, async() => getRemotePlaylists('tx', cookie))
     if (!own.some(playlist => playlist.id === id)) throw new WritebackError('owner')
     let gtk = 5381
     for (const ch of key) gtk += (gtk << 5) + ch.charCodeAt(0)
     gtk &= 0x7fffffff
+    const assertQQSession = async() => {
+      const current = await getQQLoginContext()
+      if (current.pending || current.version !== auth.version || current.cookieTag !== auth.cookieTag) throw new WritebackError('login')
+    }
     const cgi = async(module: string, method: string, param: Record<string, unknown>) => {
       const { body } = await request('https://u.y.qq.com/cgi-bin/musicu.fcg', {
         method: 'post',
-        headers: { Cookie: cookie, Referer: 'https://y.qq.com/', Origin: 'https://y.qq.com', 'Content-Type': 'application/json' },
+        qqAuth: true,
+        sensitive: true,
+        follow_max: 0,
+        headers: { Cookie: qqWebRequestCookie(cookie), Referer: 'https://y.qq.com/', Origin: 'https://y.qq.com', 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          comm: { ct: 24, cv: 4747474, uin: ownerId, authst: key, g_tk: gtk, g_tk_new_20200303: gtk, format: 'json', platform: 'yqq.json', tmeLoginType: key.startsWith('W_X') ? 1 : 2 },
+          comm: { ct: 24, cv: 4747474, uin: ownerId, authst: key, g_tk: gtk, g_tk_new_20200303: gtk, format: 'json', platform: 'yqq.json', tmeLoginType: platform === 'wechat' ? 1 : 2 },
           req: { module, method, param },
         }),
+      }, assertQQSession).catch((error: unknown) => {
+        if (!(error instanceof QQAuthenticationError)) throw error
+        void recoverQQCredential(auth)
+        throw new WritebackError('login')
       })
+      if (body?.code === 1000 || body?.req?.code === 1000) {
+        void recoverQQCredential(auth)
+        throw new WritebackError('login')
+      }
       if (body?.code !== 0 || body?.req?.code !== 0 || !body.req.data) throw new WritebackError('failed')
       return body.req.data
     }

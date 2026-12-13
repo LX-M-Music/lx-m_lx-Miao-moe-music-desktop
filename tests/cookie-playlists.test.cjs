@@ -23,7 +23,7 @@ function load(file, imports) {
   const module = { exports: {} }
   const execute = vm.runInThisContext('(function(require, module, exports, console) {' + code + '\n})', { filename })
   execute(name => {
-    if (name === '@common/utils/errorMessage' || name === '@common/loadErrorNotice' || name === '@common/cookieLogin') return require('./helpers/load-typescript.cjs')()('src/common/' + name.slice(8) + '.ts')
+    if (name === '@common/utils/errorMessage' || name === '@common/loadErrorNotice' || name === '@common/cookieLogin' || name === '@common/qqWebCookie') return require('./helpers/load-typescript.cjs')()('src/common/' + name.slice(8) + '.ts')
     assert(Object.hasOwn(imports, name), 'Unexpected dependency: ' + name)
     return imports[name]
   }, module, module.exports, { warn() {} })
@@ -33,11 +33,22 @@ function load(file, imports) {
 function fixture({ sources = Object.keys(cookies), cookieOverrides = {}, respond, sdk = {} } = {}) {
   const appSetting = Object.fromEntries(sources.map(source => ['cookie.' + source, cookieOverrides[source] ?? cookies[source]]))
   const manager = load('src/renderer/utils/cookieManager.ts', { '@renderer/store/setting': { appSetting } })
+  const qqIPC = {
+    getQQLoginContext: async() => ({
+      version: 0,
+      cookieTag: crypto.createHash('sha256').update(appSetting['cookie.tx'] ?? '').digest('hex'),
+      state: 'valid',
+      pending: false,
+    }),
+  }
+  const qqAccount = load('src/renderer/utils/qqAccount.ts', { 'node:crypto': crypto, './ipc': qqIPC, './cookieManager': manager })
   const requests = []
   const writes = []
   const actions = Object.fromEntries(['createUserList', 'overwriteListMusics', 'updateUserList'].map(name => [name, async(data) => { writes.push({ name, data }) }]))
   const api = load('src/renderer/utils/cookiePlaylistApi.ts', {
     '@renderer/utils/cookieManager': manager,
+    './ipc': qqIPC,
+    './qqAccount': qqAccount,
     '@renderer/utils': { deduplicationList: items => items, toNewMusicInfo: item => item },
     '@renderer/utils/musicSdk': sdk,
     '@renderer/utils/musicSdk/wy/utils/crypto': { eapi: (url, params) => ({ url, params }) },
@@ -58,6 +69,8 @@ function fixture({ sources = Object.keys(cookies), cookieOverrides = {}, respond
     '@renderer/store/list/action': actions,
     '@renderer/store/list/listManage/state': { userLists: [] },
     './cookieManager': manager,
+    './ipc': qqIPC,
+    './qqAccount': qqAccount,
     './cookiePlaylistApi': api,
     './playlistWriteback': { refreshBoundPlaylist: async(_id, read, apply) => apply(await read()) },
   })

@@ -6,6 +6,7 @@ import registerAppMenu from './appMenu'
 import registerWinLyric from './winLyric'
 import registerMiniPlayer from './winMiniPlayer'
 import registerCommonRenderers from './commonRenderers'
+import registerQQAccount from './qqAccount'
 
 let isRegistered = false
 export default () => {
@@ -13,6 +14,7 @@ export default () => {
   registerUserApi()
   registerCommonRenderers()
   registerWinMain()
+  registerQQAccount()
   registerHotKey()
   registerTray()
   registerAppMenu()

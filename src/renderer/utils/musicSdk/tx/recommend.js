@@ -6,6 +6,8 @@
  * 未设置 Cookie 或请求失败时：
  *  降级为歌单广场「推荐」分类（categoryId=10000000）
  */
+import { qqWebRequestCookie } from '@common/qqWebCookie'
+import { QQAuthenticationError, withQQReadOnlyRetry } from '../../qqAccount'
 import { httpFetch } from '../../request'
 import { getCookie, hasCookie } from '../../cookieManager'
 
@@ -43,21 +45,28 @@ export default {
   successCode: 0,
 
   // 个人定向推荐（需登录 Cookie）
-  getAiRecommendList(limit, tryNum = 0) {
+  async getAiRecommendList(limit) {
+    return withQQReadOnlyRetry(getCookie('tx'), async cookie => this.requestAiRecommendList(limit, cookie))
+  },
+
+  requestAiRecommendList(limit, cookie, tryNum = 0) {
     if (tryNum > 2) return Promise.reject(new Error('try max num'))
     const data = JSON.stringify({
       comm: { ct: 24, cv: 0 },
       req_1: { module: 'music.srfDissInfo.aiRecommendDiss', method: 'pc_get_recommend_diss_by_tag', param: { start: 0, num: limit } },
     })
     return httpFetch(`https://u.y.qq.com/cgi-bin/musicu.fcg?format=json&data=${encodeURIComponent(data)}`, {
+      sensitive: true,
+      follow_max: 0,
       headers: {
         Referer: 'https://y.qq.com/',
         'User-Agent': 'Mozilla/5.0',
-        Cookie: getCookie('tx'),
+        Cookie: qqWebRequestCookie(cookie),
       },
-    }).promise.then(({ body }) => {
-      if (body.code !== this.successCode || body.req_1?.code !== this.successCode || !body.req_1?.data?.songList) {
-        return this.getAiRecommendList(limit, ++tryNum)
+    }).promise.then(({ body, statusCode }) => {
+      if (statusCode === 401 || body?.code === 1000 || body?.req_1?.code === 1000) throw new QQAuthenticationError()
+      if (body?.code !== this.successCode || body.req_1?.code !== this.successCode || !body.req_1?.data?.songList) {
+        return this.requestAiRecommendList(limit, cookie, tryNum + 1)
       }
       return {
         list: filterAiList(body.req_1.data.songList),
@@ -77,7 +86,6 @@ export default {
       headers: {
         Referer: 'https://y.qq.com/',
         'User-Agent': 'Mozilla/5.0',
-        Cookie: getCookie('tx'),
       },
     }).promise.then(({ body }) => {
       if (body.code !== this.successCode || !body.data?.list) return this.getSquareRecommendList(page, limit, ++tryNum)

@@ -26,6 +26,7 @@ function fixture(respond, cookieOverrides = {}) {
     '@renderer/utils/musicSdk/mg/musicInfo': { filterMusicInfoListV5: items => items },
     '@renderer/utils/musicSdk/utils': { toMD5: md5 },
     '../ipc': { updateSetting: async settings => { Object.assign(appSetting, settings) } },
+    './cookieManager': manager,
     '@renderer/utils/request': {
       httpFetch(url, options) {
         requests.push({ url, options })
@@ -33,8 +34,29 @@ function fixture(respond, cookieOverrides = {}) {
       },
     },
   })
+  const authReports = []
+  let qqVersion = 0
+  let contextAvailable = true
+  const qqIPC = {
+    getQQLoginContext: async() => {
+      if (!contextAvailable) throw new Error('IPC unavailable')
+      return {
+        version: qqVersion,
+        cookieTag: createHash('sha256').update(appSetting['cookie.tx'] ?? '').digest('hex'),
+        state: 'valid',
+        pending: false,
+      }
+    },
+    reportQQAuthFailure: async context => { authReports.push(context); return null },
+  }
+  Object.assign(imports, { './ipc': qqIPC, '../ipc': { ...imports['../ipc'], ...qqIPC } })
   const { openRemotePlaylist } = load('src/renderer/utils/playlistWriteback/api.ts')
-  return { requests, appSetting, open: source => openRemotePlaylist({ source, remoteId: '123', snapshot: { name: 'My list', tracks: [] } }) }
+  return {
+    requests, appSetting, authReports,
+    replaceQQSession: () => { qqVersion++ },
+    disableQQContext: () => { contextAvailable = false },
+    open: source => openRemotePlaylist({ source, remoteId: '123', snapshot: { name: 'My list', tracks: [] } }),
+  }
 }
 
 const wyRead = (options, overrides = {}) => {
@@ -146,6 +168,27 @@ test('QQ resolves the playlist directory and uses numeric song IDs rather than m
     { module: 'music.musicasset.PlaylistDetailWrite', method: 'DelSonglist', param: { dirId: 9, tid: 123, bFmtUtf8: true, v_songInfo: [{ songId: 11, songType: 0 }] } },
   ])
   await assert.rejects(session.rename('Name'), error => error.code === 'unsupported')
+})
+
+test('QQ write denial reports authentication without replay; a replaced session cannot dispatch a write', async() => {
+  const f = fixture((url, options) => {
+    if (url.includes('fcg_user_created_diss')) return response({ code: 0, data: { disslist: [{ tid: 123, diss_name: 'My list' }] } })
+    const { req } = JSON.parse(options.body)
+    if (req.method === 'CgiGetDiss') return response({ code: 0, req: { code: 0, data: { dirinfo: { dirid: 9, title: 'My list' }, songlist: [], total_song_num: 0 } } })
+    return response({ code: 0, req: { code: 1000 } })
+  })
+  const session = await f.open('tx')
+  const track = { key: 'mid12', songId: '12', songType: 1 }
+  await assert.rejects(() => session.add([track]), error => error.code === 'login')
+  assert.equal(f.authReports.length, 1)
+  const sends = () => f.requests.filter(record => record.options.body && JSON.parse(record.options.body).req.method === 'AddSonglist').length
+  assert.equal(sends(), 1)
+  f.replaceQQSession()
+  await assert.rejects(() => session.add([track]), error => error.code === 'login')
+  assert.equal(sends(), 1)
+  f.disableQQContext()
+  await assert.rejects(() => f.open('tx'), /IPC unavailable/)
+  assert.equal(sends(), 1)
 })
 
 test('Kugou signs writes, adds hashes and deletes playlist-scoped file IDs', async() => {
