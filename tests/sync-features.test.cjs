@@ -88,6 +88,7 @@ test('F05/F06/F11: cookie synchronization respects inclusion/exclusion and repor
     '@renderer/store/syncStatus': { beginSync: key => { statuses[key] = null }, progressSync() {}, finishSync: (key, error) => { statuses[key] = error ?? 'success' } },
     '@common/loadErrorNotice': { showLoadError() {} },
     './cookieManager': { COOKIE_SOURCES: ['wy'], SOURCE_NAME: { wy: '网易云' }, getCookie: () => 'fixture-cookie', hasCookie: () => true, isCookieRecognized: () => true },
+    './ipc': {},
     './cookiePlaylistApi': { getRemotePlaylists: async() => { if (failLookup) throw Error('lookup unavailable'); return ['one', 'two', 'three'].map(id => ({ id, name: id })) }, getRemoteSongs: async(source, cookie, list) => { reads.push(list.id); return [{ id: list.id }] } },
     './playlistWriteback': { refreshBoundPlaylist: async(id, read, apply) => apply(await read()) },
   })

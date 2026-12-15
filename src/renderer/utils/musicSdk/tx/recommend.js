@@ -46,11 +46,12 @@ export default {
 
   // 个人定向推荐（需登录 Cookie）
   async getAiRecommendList(limit) {
-    return withQQReadOnlyRetry(getCookie('tx'), async cookie => this.requestAiRecommendList(limit, cookie))
+    return withQQReadOnlyRetry(getCookie('tx'), async(cookie, beforeSend) => this.requestAiRecommendList(limit, cookie, 0, beforeSend))
   },
 
-  requestAiRecommendList(limit, cookie, tryNum = 0) {
+  async requestAiRecommendList(limit, cookie, tryNum = 0, beforeSend = undefined) {
     if (tryNum > 2) return Promise.reject(new Error('try max num'))
+    if (tryNum && beforeSend) await beforeSend()
     const data = JSON.stringify({
       comm: { ct: 24, cv: 0 },
       req_1: { module: 'music.srfDissInfo.aiRecommendDiss', method: 'pc_get_recommend_diss_by_tag', param: { start: 0, num: limit } },
@@ -66,7 +67,7 @@ export default {
     }).promise.then(({ body, statusCode }) => {
       if (statusCode === 401 || body?.code === 1000 || body?.req_1?.code === 1000) throw new QQAuthenticationError()
       if (body?.code !== this.successCode || body.req_1?.code !== this.successCode || !body.req_1?.data?.songList) {
-        return this.requestAiRecommendList(limit, cookie, tryNum + 1)
+        return this.requestAiRecommendList(limit, cookie, tryNum + 1, beforeSend)
       }
       return {
         list: filterAiList(body.req_1.data.songList),

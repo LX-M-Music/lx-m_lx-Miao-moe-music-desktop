@@ -263,3 +263,140 @@ test('settings guard rejects A → B → A before either queued mutation commits
     assert.equal(app.qqCredential().cookie, fake.a)
   } finally { global.lx = original }
 })
+
+test('web credential source and CGI type are distinct from the legacy login_type', () => {
+  const qq = parseQQWebCookie(fake.a + '; login_type=1; tmeLoginType=2')
+  const withoutExplicit = parseQQWebCookie(fake.a + '; login_type=1')
+  const wx = parseQQWebCookie(fake.wx + '; login_type=2; tmeLoginType=1')
+  const native = parseQQWebCookie(fake.b + '; refresh_key=fake; login_type=1')
+  assert.deepEqual([qq.platform, qq.loginSource, qq.tmeLoginType, qq.canRenew], ['qq', 'web', 2, true])
+  assert.deepEqual([withoutExplicit.platform, withoutExplicit.loginSource, withoutExplicit.tmeLoginType], ['qq', 'web', 2])
+  assert.deepEqual([wx.platform, wx.loginSource, wx.tmeLoginType, wx.canRenew], ['wechat', 'web', 1, false])
+  assert.deepEqual([native.platform, native.loginSource, native.tmeLoginType, native.canRenew], ['qq', 'native', undefined, false])
+  assert.equal(parseQQWebCookie(fake.a + '; tmeLoginType=1').identityUncertain, true)
+  assert.equal(parseQQWebCookie(fake.a + '; uin=o7').identityUncertain, true)
+  assert.equal(parseQQWebCookie(fake.a + '; uin=o0090071992547409931234').identityUncertain, false)
+  assert.equal(parseQQWebCookie(fake.a + '; uin=o7').canRenew, false)
+})
+
+test('QQ profile can confirm matching account ID without a nickname and respects outer auth codes', async() => {
+  let body = { code: 0, req_0: { code: 0, data: { info: { str_musicid: '90071992547409931234' } } } }
+  let calls = 0
+  const { verifyQQWebIdentity, renewQQWebCookie } = loader({
+    '@common/utils': { log: { info() {} } },
+    '@common/utils/request': { request: async() => {
+      calls++
+      return { statusCode: 200, raw: Buffer.from(JSON.stringify(body)) }
+    } },
+  })('src/main/modules/qqAccount/protocol.ts')
+  assert.equal(await verifyQQWebIdentity(fake.a), 'valid')
+  body = { code: 1000 }
+  assert.equal(await verifyQQWebIdentity(fake.a), 'invalid')
+  assert.equal(await renewQQWebCookie(fake.a), 'declined')
+  const ambiguous = fake.a + '; uin=7'
+  assert.equal(await verifyQQWebIdentity(ambiguous), 'unknown')
+  assert.equal(await renewQQWebCookie(ambiguous), 'declined')
+  assert.equal(calls, 3)
+})
+
+test('an unverified renewal candidate is not persisted or announced as valid', async() => {
+  const before = timeCookie(-30 * 3600_000)
+  const f = fixture({ cookie: before, verify: async value => value === before ? 'invalid' : 'unknown' })
+  assert.equal(await f.check('startup'), false)
+  assert.equal(f.writes.length, 0)
+  assert.equal(f.currentCookie(), before)
+  assert.notEqual(f.getSnapshot().state, 'valid')
+})
+
+test('a failed periodic verification does not overwrite a prior valid session', async() => {
+  let state = 'valid'
+  const f = fixture({ cookie: fake.b, verify: async() => state })
+  await f.check('startup')
+  f.advance(3600_000)
+  state = 'unknown'
+  await f.check('timer')
+  assert.equal(f.getSnapshot().state, 'valid')
+  assert.equal(f.currentCookie(), fake.b)
+})
+
+test('a successful renewal reply cannot dispatch a second read after leave and return to the same account', async() => {
+  const dig = s => createHash('sha256').update(s).digest('hex')
+  let cookie = fake.a
+  let version = 1
+  const current = () => ({ version, state: 'valid', cookieTag: dig(cookie), pending: false })
+  const { withQQReadOnlyRetry, QQAuthenticationError } = loader({
+    './ipc': {
+      getQQLoginContext: async() => current(),
+      reportQQAuthFailure: async() => {
+        cookie = next
+        const accepted = current()
+        version += 2
+        return accepted
+      },
+    },
+    './cookieManager': { getCookie: () => cookie },
+  })('src/renderer/utils/qqAccount.ts')
+  let calls = 0
+  await assert.rejects(withQQReadOnlyRetry(fake.a, async() => { calls++; throw new QQAuthenticationError() }), /登录信息已改变/)
+  assert.equal(calls, 1)
+})
+
+test('a transient profile failure rechecks the rotated QQ key rather than renewing an invalidated old key', async() => {
+  const before = timeCookie(-30 * 3600_000)
+  let oldRevoked = false
+  let candidateChecks = 0
+  const f = fixture({
+    cookie: before,
+    renew: async cookie => {
+      assert.equal(cookie, before)
+      assert.equal(oldRevoked, false)
+      oldRevoked = true
+      return { cookie: next }
+    },
+    verify: async cookie => {
+      if (cookie === next) return ++candidateChecks <= 2 ? 'unknown' : 'valid'
+      return oldRevoked ? 'invalid' : 'valid'
+    },
+  })
+  await f.check('startup')
+  assert.equal(f.getSnapshot().state, 'unverified')
+  assert.equal(f.currentCookie(), before)
+  f.advance(30 * 60_000)
+  await f.check('timer')
+  assert.equal(f.renewCount(), 1)
+  assert.equal(candidateChecks, 2)
+  assert.equal(f.currentCookie(), before)
+  assert.equal(f.getSnapshot().state, 'unverified')
+  f.advance(30 * 60_000)
+  await f.check('timer')
+  assert.equal(f.renewCount(), 1)
+  assert.equal(candidateChecks, 3)
+  assert.equal(f.currentCookie(), next)
+  assert.equal(f.getSnapshot().state, 'valid')
+})
+
+test('a provisional QQ candidate is discarded after changing accounts and returning to the original cookie', async() => {
+  const before = timeCookie(-30 * 3600_000)
+  let candidateChecks = 0
+  let renewed = false
+  const f = fixture({
+    cookie: before,
+    renew: async() => {
+      if (renewed) return 'declined'
+      renewed = true
+      return { cookie: next }
+    },
+    verify: async cookie => {
+      if (cookie === next) { candidateChecks++; return 'unknown' }
+      return renewed ? 'invalid' : 'valid'
+    },
+  })
+  await f.check('startup')
+  f.move(fake.b)
+  f.move(before)
+  f.advance(30 * 60_000)
+  await f.check('timer')
+  assert.equal(candidateChecks, 1)
+  assert.equal(f.writes.length, 0)
+  assert.equal(f.currentCookie(), before)
+})

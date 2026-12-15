@@ -23,7 +23,7 @@ function load(file, imports) {
   const module = { exports: {} }
   const execute = vm.runInThisContext('(function(require, module, exports, console) {' + code + '\n})', { filename })
   execute(name => {
-    if (name === '@common/utils/errorMessage' || name === '@common/loadErrorNotice' || name === '@common/cookieLogin' || name === '@common/qqWebCookie') return require('./helpers/load-typescript.cjs')()('src/common/' + name.slice(8) + '.ts')
+    if (name === '@common/utils/errorMessage' || name === '@common/loadErrorNotice' || name === '@common/cookieLogin' || name === '@common/qqWebCookie' || name === '@common/qqWebProtocol') return require('./helpers/load-typescript.cjs')()('src/common/' + name.slice(8) + '.ts')
     assert(Object.hasOwn(imports, name), 'Unexpected dependency: ' + name)
     return imports[name]
   }, module, module.exports, { warn() {} })
@@ -49,6 +49,7 @@ function fixture({ sources = Object.keys(cookies), cookieOverrides = {}, respond
     '@renderer/utils/cookieManager': manager,
     './ipc': qqIPC,
     './qqAccount': qqAccount,
+    './qqPlaylist': require('./helpers/load-typescript.cjs')()('src/renderer/utils/qqPlaylist.ts'),
     '@renderer/utils': { deduplicationList: items => items, toNewMusicInfo: item => item },
     '@renderer/utils/musicSdk': sdk,
     '@renderer/utils/musicSdk/wy/utils/crypto': { eapi: (url, params) => ({ url, params }) },
@@ -295,5 +296,103 @@ test('Migu expiry or incomplete later pages never save the already-fetched first
     assert.equal(result.synced, false)
     assert.equal(result.error, true)
     assert.deepEqual(writes, [])
+  }
+})
+
+test('QQ ordinary import keeps successful legacy details and switches to paged reads on truncation', async() => {
+  const songs = Array.from({ length: 1001 }, (_, i) => ({ id: i + 1, mid: 'mid' + i, type: 1 }))
+  const sdk = { tx: { songList: {
+    getListDetailUrl: id => 'https://c.y.qq.com/qzone/fcg-bin/fcg_ucc_getcdinfo_byids_cp.fcg?disstid=' + id,
+    filterListDetail: values => values,
+  } } }
+  for (const count of [1, 1000, 1001]) {
+    const pages = []
+    const f = fixture({ sources: ['tx'], sdk, respond: (url, options) => {
+      if (url.includes('fcg_ucc_getcdinfo_byids_cp')) return response({
+        code: 0, cdlist: [{ songnum: count, songlist: songs.slice(0, Math.min(count, 1000)) }],
+      })
+      assert.equal(count, 1001, 'do not send a fallback after a complete legacy response')
+      const { req } = JSON.parse(options.body)
+      assert.equal(req.method, 'CgiGetDiss')
+      assert.equal(req.param.dirid, 0, 'import does not use an owner directory')
+      pages.push(req.param.song_begin)
+      return response({ code: 0, req: { code: 0, data: {
+        dirinfo: { dirid: 0, tid: 21 },
+        songlist: songs.slice(req.param.song_begin, req.param.song_begin + req.param.song_num),
+        total_song_num: 1001,
+        hasmore: req.param.song_begin === 0 ? 1 : 0,
+      } } })
+    } })
+    const result = await f.api.getRemoteSongs('tx', cookies.tx, { id: '21' })
+    assert.equal(result.length, count)
+    assert.deepEqual(pages, count > 1000 ? [0, 1000] : [])
+    assert(f.requests[0].url.includes('fcg_ucc_getcdinfo_byids_cp'))
+  }
+})
+
+test('a truncated QQ playlist followed by inconsistent pages rejects the import instead of saving a partial list', async() => {
+  const track = { id: 7, mid: 'only-item' }
+  const sdk = { tx: { songList: {
+    getListDetailUrl: () => 'https://c.y.qq.com/qzone/fcg-bin/fcg_ucc_getcdinfo_byids_cp.fcg',
+    filterListDetail: values => values,
+  } } }
+  const f = fixture({ sdk, sources: ['tx'], respond: url => url.includes('fcg_ucc_getcdinfo_byids_cp')
+    ? response({ code: 0, cdlist: [{ songnum: 2, songlist: [track] }] })
+    : response({ code: 0, req: { code: 0, data: { dirinfo: { dirid: 9, title: 'Partial' }, total_song_num: 2, songlist: [track], hasmore: true } } }) })
+  await assert.rejects(f.api.getRemoteSongs('tx', cookies.tx, { id: '21' }), /incomplete/)
+  assert.equal(f.writes.length, 0)
+})
+
+test('overlapping QQ detail pages cannot count the same MID twice to complete an import', async() => {
+  const first = [{ id: 1, mid: 'A' }, { id: 2, mid: 'B' }]
+  const sdk = { tx: { songList: {
+    getListDetailUrl: () => 'https://c.y.qq.com/qzone/fcg-bin/fcg_ucc_getcdinfo_byids_cp.fcg',
+    filterListDetail: values => values,
+  } } }
+  for (const repeatedId of [2, 5]) {
+    const f = fixture({ sdk, sources: ['tx'], respond: (url, options) => {
+      if (url.includes('fcg_ucc_getcdinfo_byids_cp')) {
+        return response({ code: 0, cdlist: [{ songnum: 4, songlist: first.slice(0, 1) }] })
+      }
+      const { req } = JSON.parse(options.body)
+      const isFirst = req.param.song_begin === 0
+      return response({ code: 0, req: { code: 0, data: {
+        dirinfo: { tid: 21 },
+        total_song_num: 4,
+        songlist: isFirst ? first : [{ id: repeatedId, mid: 'B' }, { id: 3, mid: 'C' }],
+        hasmore: isFirst,
+      } } })
+    } })
+    await assert.rejects(f.api.getRemoteSongs('tx', cookies.tx, { id: '21' }), /incomplete/)
+    assert.deepEqual(f.writes, [])
+  }
+})
+
+
+test('QQ import rejects an empty CgiGetDiss after a nonempty legacy page', async() => {
+  const sdk = { tx: { songList: {
+    getListDetailUrl: () => 'https://c.y.qq.com/qzone/fcg-bin/fcg_ucc_getcdinfo_byids_cp.fcg',
+    filterListDetail: values => values,
+  } } }
+  const f = fixture({ sdk, sources: ['tx'], respond: url => url.includes('fcg_ucc_getcdinfo_byids_cp')
+    ? response({ code: 0, cdlist: [{ songnum: 2, songlist: [{ id: 7, mid: 'only-item' }] }] })
+    : response({ code: 0, req: { code: 0, data: { songlist: [], total_song_num: 0 } } }) })
+  await assert.rejects(f.api.getRemoteSongs('tx', cookies.tx, { id: '21' }), /inconsistent playlist count/)
+  assert.deepEqual(f.writes, [])
+})
+
+
+test('QQ import rejects a self-consistent fallback shorter than the declared legacy count', async() => {
+  const legacy = Array.from({ length: 1000 }, (_, i) => ({ id: i + 1, mid: 'mid' + i }))
+  const sdk = { tx: { songList: {
+    getListDetailUrl: () => 'https://y.qq.com/fcg_ucc_getcdinfo_byids_cp.fcg',
+    filterListDetail: values => values,
+  } } }
+  for (const fallback of [[legacy[0]], legacy]) {
+    const f = fixture({ sdk, sources: ['tx'], respond: url => url.includes('fcg_ucc_getcdinfo_byids_cp')
+      ? response({ code: 0, cdlist: [{ songnum: 1001, songlist: legacy }] })
+      : response({ code: 0, req: { code: 0, data: { songlist: fallback, total_song_num: fallback.length } } }) })
+    await assert.rejects(f.api.getRemoteSongs('tx', cookies.tx, { id: '21' }), /inconsistent playlist count/)
+    assert.deepEqual(f.writes, [])
   }
 })

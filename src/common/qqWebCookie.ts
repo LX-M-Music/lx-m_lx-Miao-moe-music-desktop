@@ -22,7 +22,9 @@ export const parseQQWebCookie = (raw: string) => {
   }
   const get = (name: string) => fields.get(name.toLowerCase())?.value ?? ''
   const key = get('qqmusic_key') || get('qm_keyst')
-  const qqId = normalizeNumericId(get('qqmusic_uin')) || normalizeNumericId(get('uin'))
+  const musicId = normalizeNumericId(get('qqmusic_uin'))
+  const uin = normalizeNumericId(get('uin'))
+  const qqId = musicId || uin
   const wxId = get('wxuin')
   const wechat = /^W_X/i.test(key) || /^(?:wx|wechat)$/i.test(get('login_type')) || (!!wxId && !qqId)
   const platform: QQLoginType = wechat ? 'wechat' : 'qq'
@@ -30,8 +32,17 @@ export const parseQQWebCookie = (raw: string) => {
     ? (normalizeNumericId(wxId) || (/^[A-Za-z0-9_-]+$/.test(wxId) && !/^0+$/.test(wxId) ? wxId : '') || qqId)
     : qqId
   const complete = !!accountId && !!key
-  const canRenew = complete && !wechat && ['psrf_qqopenid', 'psrf_qqaccess_token', 'psrf_qqrefresh_token'].every(get)
-  return { fields, get, key, platform, accountId, complete, canRenew }
+  const hasQQWebGrant = ['psrf_qqopenid', 'psrf_qqaccess_token', 'psrf_qqrefresh_token'].every(get)
+  const loginSource = wechat || hasQQWebGrant ? 'web' : get('refresh_key') ? 'native' : 'unknown'
+  const explicitType = get('tmeLoginType')
+  const webType = wechat ? 1 : 2
+  // QQ and music IDs may come from different sessions. Do not pick a write target silently.
+  const conflictingAccount = !wechat && !!musicId && !!uin && musicId !== uin
+  const conflictingType = loginSource === 'web' && /^[12]$/.test(explicitType) && Number(explicitType) !== webType
+  const identityUncertain = conflictingAccount || conflictingType
+  const tmeLoginType = identityUncertain ? undefined : /^[12]$/.test(explicitType) ? Number(explicitType) : loginSource === 'web' ? webType : undefined
+  const canRenew = complete && !wechat && hasQQWebGrant && !identityUncertain
+  return { fields, get, key, platform, accountId, complete, canRenew, loginSource, tmeLoginType, identityUncertain }
 }
 
 const formatFields = (fields: Map<string, CookieField>) => Array.from(fields.values(), ({ name, value }) => `${name}=${value}`).join('; ')

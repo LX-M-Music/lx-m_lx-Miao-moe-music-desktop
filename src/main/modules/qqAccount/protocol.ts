@@ -1,11 +1,11 @@
 import { request } from '@common/utils/request'
 import { log } from '@common/utils'
-import { hasQQCookieValue, mergeQQWebCookie, qqWebRequestCookie, parseQQWebCookie } from '@common/qqWebCookie'
+import { hasQQCookieValue, mergeQQWebCookie, parseQQWebCookie } from '@common/qqWebCookie'
+import { hasQQLoginRejection, QQ_WEB_CGI_URL, qqWebHeaders } from '@common/qqWebProtocol'
 
 export type QQIdentityResult = 'valid' | 'invalid' | 'mismatch' | 'unknown'
 export type QQRenewalResult = { cookie: string } | 'declined' | 'unknown'
 type QQCredential = ReturnType<typeof parseQQWebCookie>
-const endpoint = 'https://u.y.qq.com/cgi-bin/musicu.fcg'
 const maxRequestTime = 30_000
 
 interface QQMusicResponse {
@@ -40,15 +40,10 @@ const readQQResponse = (raw: Uint8Array) => {
 
 const safeCode = (value: unknown) => Number.isSafeInteger(value) ? value : undefined
 const post = async(phase: 'verify' | 'renew', credential: QQCredential, cookie: string, text: string) => {
-  const { raw, statusCode } = await request(endpoint, {
+  const { raw, statusCode } = await request(QQ_WEB_CGI_URL, {
     method: 'POST',
     text,
-    headers: {
-      'Content-Type': 'application/json',
-      Cookie: qqWebRequestCookie(cookie),
-      Origin: 'https://y.qq.com',
-      Referer: 'https://y.qq.com/',
-    },
+    headers: qqWebHeaders(cookie),
     needRaw: true,
     timeout: maxRequestTime,
     maxRedirect: 0,
@@ -64,25 +59,25 @@ const comm = (credential: QQCredential) => ({
   cv: 0,
   format: 'json',
   authst: credential.key,
-  tmeLoginType: credential.platform === 'wechat' ? 1 : 2,
+  tmeLoginType: (credential.loginSource === 'web' ? credential.tmeLoginType : undefined) ?? (credential.platform === 'wechat' ? 1 : 2),
 })
 
 export const verifyQQWebIdentity = async(cookie: string): Promise<QQIdentityResult> => {
   const credential = parseQQWebCookie(cookie)
   if (!credential.complete) return 'invalid'
+  if (credential.identityUncertain) return 'unknown'
   const req = { module: 'music.UserInfo.userInfoServer', method: 'GetLoginUserInfo', param: {} }
   const { body, statusCode } = await post('verify', credential, cookie, `{"comm":${withNumericId('uin', credential.accountId, comm(credential))},"req_0":${JSON.stringify(req)}}`)
   if (statusCode === 401) return 'invalid'
   if (statusCode !== 200) return 'unknown'
   const result = body?.req_0
-  if (result?.code === 1000 && body?.code === 0) return 'invalid'
+  if (hasQQLoginRejection(body?.code, body?.code === 0 ? result?.code : undefined)) return 'invalid'
   if (body?.code !== 0 || result?.code !== 0) return 'unknown'
   const info = result.data?.info as Record<string, unknown> | undefined
-  if (typeof info?.nick !== 'string' || !info.nick.trim()) return 'unknown'
-  const suppliedId = info.str_musicid ?? info.uin ?? info.musicid
+  const suppliedId = info?.str_musicid ?? info?.uin ?? info?.musicid
   // An unsafe Number has already lost precision; do not equate a rounded ID to the account.
-  if (suppliedId != null && !matchingId(suppliedId, credential.accountId)) return 'mismatch'
-  return 'valid'
+  if (suppliedId != null) return matchingId(suppliedId, credential.accountId) ? 'valid' : 'mismatch'
+  return typeof info?.nick === 'string' && info.nick.trim() ? 'valid' : 'unknown'
 }
 
 export const renewQQWebCookie = async(cookie: string): Promise<QQRenewalResult> => {
@@ -106,7 +101,7 @@ export const renewQQWebCookie = async(cookie: string): Promise<QQRenewalResult> 
   const { body, statusCode } = await post('renew', credential, cookie, payload)
   const result = body?.req_0
   const data = result?.data
-  if (statusCode === 401 || (body?.code === 0 && result?.code === 1000)) return 'declined'
+  if (statusCode === 401 || (statusCode === 200 && hasQQLoginRejection(body?.code, body?.code === 0 ? result?.code : undefined))) return 'declined'
   if (statusCode !== 200 || body?.code !== 0 || result?.code !== 0 || typeof data?.musickey !== 'string' || !hasQQCookieValue(data.musickey.trim()) || data.musickey.trim() === '0' || data.musickey.includes(';')) return 'unknown'
   const suppliedId = data.str_musicid ?? data.musicid
   if (suppliedId != null && !matchingId(suppliedId, accountId)) return 'unknown'

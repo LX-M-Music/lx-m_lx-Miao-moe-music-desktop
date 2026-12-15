@@ -16,24 +16,32 @@ export const recoverQQCredential = async(start: QQLoginContext) => reportQQAuthF
   cookieTag: start.cookieTag,
 }).catch(() => null)
 
-export const withQQReadOnlyRetry = async<T>(cookie: string, read: (credential: string) => Promise<T>): Promise<T> => {
+export const withQQReadOnlyRetry = async<T>(cookie: string, read: (credential: string, beforeSend: () => Promise<void>) => Promise<T>): Promise<T> => {
   const start = await getQQLoginContext()
   if (start.pending || start.cookieTag !== qqCookieTag(cookie)) throw changed()
   const check = async() => {
     const current = await getQQLoginContext()
     if (current.pending || current.version !== start.version) throw changed()
+    return current
   }
-  try {
-    const value = await read(cookie)
+  const dispatch = async(credential: string) => {
+    const beforeSend = async() => {
+      const current = await check()
+      if (current.cookieTag !== qqCookieTag(credential)) throw changed()
+    }
+    await beforeSend()
+    const value = await read(credential, beforeSend)
     await check()
     return value
+  }
+  try {
+    return await dispatch(cookie)
   } catch (error) {
     if (!(error instanceof QQAuthenticationError)) throw error
     const result = await recoverQQCredential(start)
     const refreshed = getCookie('tx')
-    if (result?.state !== 'valid' || result.cookieTag === start.cookieTag || result.cookieTag !== qqCookieTag(refreshed)) throw error
-    const value = await read(refreshed)
-    await check()
-    return value
+    if (result?.state !== 'valid' || result.version !== start.version || result.cookieTag === start.cookieTag ||
+      result.cookieTag !== qqCookieTag(refreshed)) throw error
+    return dispatch(refreshed)
   }
 }
