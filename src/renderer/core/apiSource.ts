@@ -1,9 +1,20 @@
 import { apiSource, qualityList, userApi } from '@renderer/store'
-import { appSetting, setApiSource } from '@renderer/store/setting'
-import { setUserApi as setUserApiAction } from '@renderer/utils/ipc'
+import { appSetting, setApiSource, updateSetting } from '@renderer/store/setting'
+import { removeUserApi, setUserApi as setUserApiAction } from '@renderer/utils/ipc'
 import musicSdk from '@renderer/utils/musicSdk'
 import apiSourceInfo from '@renderer/utils/musicSdk/api-source-info'
 import { isMusicFreeSource } from '@common/musicFree'
+
+export const getLxSourceFallback = (id: string) =>
+  apiSourceInfo.find(api => !api.disabled) ?? userApi.list.find(item => item.id !== id)
+
+export const removeLxSource = async(id: string) => {
+  if (appSetting['common.apiSource'] === id) {
+    const fallback = getLxSourceFallback(id)
+    await updateSetting({ 'common.apiSource': fallback?.id ?? '' })
+  }
+  userApi.list = await removeUserApi([id])
+}
 
 let prevId = ''
 export const setUserApi = async(apiId: string) => {
