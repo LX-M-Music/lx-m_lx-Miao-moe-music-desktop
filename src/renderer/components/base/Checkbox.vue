@@ -1,5 +1,5 @@
 <template>
-  <div :class="$style.checkbox">
+  <div :class="[$style.checkbox, inline && $style.inline]">
     <input
       :id="id" ref="dom_input" :type="need ? 'radio' : 'checkbox'" :aria-hidden="true" :checked="checked"
       :class="$style.input" :disabled="disabled" :value="value" :name="name" @input="handleInput($event.target.checked)"
@@ -15,6 +15,7 @@
         {{ label }}
       </span>
     </label>
+    <slot name="after-label" />
   </div>
 </template>
 
@@ -50,6 +51,10 @@ export default {
       default: undefined,
     },
     disabled: {
+      type: Boolean,
+      default: false,
+    },
+    inline: {
       type: Boolean,
       default: false,
     },
@@ -162,6 +167,13 @@ export default {
 .content {
   display: flex;
   align-items: center;
+}
+.inline {
+  .content { display: inline; }
+  .container {
+    display: inline-flex;
+    vertical-align: middle;
+  }
 }
 .container {
   flex: none;
