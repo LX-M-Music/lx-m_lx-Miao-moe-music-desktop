@@ -517,3 +517,36 @@ test('a provisional QQ candidate is discarded after changing accounts and return
   assert.equal(f.writes.length, 0)
   assert.equal(f.currentCookie(), before)
 })
+
+test('QQ reads reuse the first account snapshot but still check each later page and the result', async() => {
+  const cookieTag = createHash('sha256').update(fake.a).digest('hex')
+  let version = 1
+  const calls = []
+  const { withQQReadOnlyRetry } = loader({
+    './ipc': {
+      getQQLoginContext: async() => {
+        calls.push('context')
+        return { version, cookieTag, pending: false }
+      },
+    },
+    './cookieManager': { getCookie: () => fake.a },
+  })('src/renderer/utils/qqAccount.ts')
+  assert.equal(await withQQReadOnlyRetry(fake.a, async(_cookie, beforeSend) => {
+    calls.push('first page')
+    await beforeSend()
+    calls.push('next page')
+    return 2
+  }), 2)
+  assert.deepEqual(calls, ['context', 'first page', 'context', 'next page', 'context'])
+
+  await assert.rejects(withQQReadOnlyRetry(fake.a, async(_cookie, beforeSend) => {
+    version++
+    await beforeSend()
+    assert.fail('stale next page was sent')
+  }), /登录信息已改变/)
+
+  await assert.rejects(withQQReadOnlyRetry(fake.a, async() => {
+    version++
+    return 'old results'
+  }), /登录信息已改变/)
+})

@@ -1,7 +1,6 @@
 import { reactive, ref } from '@common/utils/vueTools'
 import { COOKIE_SOURCES, hasCookie, isCookieValid, type CookieSource } from '@renderer/utils/cookieManager'
 import { updateSetting } from '@renderer/store/setting'
-import { getQQLoginContext } from '@renderer/utils/ipc'
 import type { QQLoginSnapshot, QQLoginState } from '@common/qqWebCookie'
 
 // QQ is verified by the main process; other platforms retain structural checks.
@@ -37,7 +36,6 @@ export const refreshLoginStatus = () => {
     if (source === 'tx') continue
     loginStatus[source] = !hasCookie(source) ? 'none' : (isCookieValid(source) ? 'valid' : 'invalid')
   }
-  void getQQLoginContext().then(applyQQLoginSnapshot, () => {})
 }
 
 export const countValidLogin = () => COOKIE_SOURCES.filter(source => loginStatus[source] == 'valid').length

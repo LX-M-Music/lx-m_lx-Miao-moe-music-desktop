@@ -24,24 +24,24 @@ export const withQQReadOnlyRetry = async<T>(cookie: string, read: (credential: s
     if (current.pending || current.version !== start.version) throw changed()
     return current
   }
-  const dispatch = async(credential: string) => {
+  const dispatch = async(credential: string, retry: boolean) => {
     const beforeSend = async() => {
       const current = await check()
       if (current.cookieTag !== qqCookieTag(credential)) throw changed()
     }
-    await beforeSend()
+    if (retry) await beforeSend()
     const value = await read(credential, beforeSend)
     await check()
     return value
   }
   try {
-    return await dispatch(cookie)
+    return await dispatch(cookie, false)
   } catch (error) {
     if (!(error instanceof QQAuthenticationError)) throw error
     const result = await recoverQQCredential(start)
     const refreshed = getCookie('tx')
     if (result?.state !== 'valid' || result.version !== start.version || result.cookieTag === start.cookieTag ||
       result.cookieTag !== qqCookieTag(refreshed)) throw error
-    return dispatch(refreshed)
+    return dispatch(refreshed, true)
   }
 }

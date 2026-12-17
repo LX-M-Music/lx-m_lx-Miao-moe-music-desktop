@@ -17,7 +17,7 @@ export const COOKIE_LOGIN_DEFINITIONS: Record<MusicSource, CookieLoginDefinition
   tx: {
     url: 'https://y.qq.com/',
     domains: ['qq.com'],
-    cookieGroups: [['qqmusic_uin', 'qqmusic_key'], ['uin', 'qqmusic_key'], ['wxuin', 'qqmusic_key'], ['qqmusic_uin', 'qm_keyst'], ['uin', 'qm_keyst'], ['wxuin', 'qm_keyst']],
+    cookieGroups: [],
   },
   kg: { url: 'https://www.kugou.com/', domains: ['kugou.com'], cookieGroups: [['KuGoo']] },
   kw: { url: 'https://www.kuwo.cn/', domains: ['kuwo.cn'], cookieGroups: [['userid']] },

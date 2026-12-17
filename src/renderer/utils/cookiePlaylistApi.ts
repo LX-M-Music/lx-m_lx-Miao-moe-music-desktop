@@ -34,6 +34,24 @@ export const fetchResponse = async(url: string, options: Record<string, any> = {
   return response
 }
 
+export const fetchQQPlaylistCgi = async(cookie: string, payload: string, invalid: () => Error, url = QQ_WEB_CGI_URL) => {
+  const { body } = await fetchResponse(url, {
+    method: 'post',
+    timeout: 15000,
+    qqAuth: true,
+    sensitive: true,
+    follow_max: 0,
+    headers: qqWebHeaders(cookie),
+    body: payload,
+  })
+  if (hasQQLoginRejection(body?.code, body?.req?.code)) throw new QQAuthenticationError()
+  if (body?.code !== 0 || body?.req?.code !== 0 || !body.req.data) throw invalid()
+  return body.req.data
+}
+
+export const fetchQQPlaylistPage = (cookie: string, ownerId: string, key: string, loginType: 1 | 2, param: Record<string, unknown>, invalid: () => Error) =>
+  fetchQQPlaylistCgi(cookie, buildQQPlaylistBody(ownerId, key, loginType, 'music.srfDissInfo.DissInfo', 'CgiGetDiss', param), invalid)
+
 export interface CookiePlaylistCheck {
   message?: string
   source: CookieSource
@@ -172,18 +190,7 @@ const getTxSongs = async(cookie: string, id: string, beforeSend: () => Promise<v
   // The legacy import is preserved for complete responses; reuse desktop writeback's read path for large lists.
   const { songs: fullSongs } = await readQQPlaylist(qqPlaylistId(id), async param => {
     await beforeSend()
-    const { body: page } = await fetchResponse(QQ_WEB_CGI_URL, {
-      method: 'post',
-      timeout: 15000,
-      qqAuth: true,
-      sensitive: true,
-      follow_max: 0,
-      headers: qqWebHeaders(cookie),
-      body: buildQQPlaylistBody(accountId, key, platform === 'wechat' ? 1 : 2, 'music.srfDissInfo.DissInfo', 'CgiGetDiss', param),
-    })
-    if (hasQQLoginRejection(page?.code, page?.req?.code)) throw new QQAuthenticationError()
-    if (page?.code !== 0 || page?.req?.code !== 0 || !page.req.data) throw new Error('tx: failed to load playlist songs')
-    return page.req.data
+    return fetchQQPlaylistPage(cookie, accountId, key, platform === 'wechat' ? 1 : 2, param, () => new Error('tx: failed to load playlist songs'))
   })
   if (fullSongs.length < (hasTotal ? total : songs.length)) throw new Error('tx: inconsistent playlist count')
   return filterQQPlaylistSongs(fullSongs)

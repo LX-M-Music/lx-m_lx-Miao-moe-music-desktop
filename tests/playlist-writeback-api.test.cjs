@@ -24,7 +24,10 @@ function fixture(respond, cookieOverrides = {}, getMusicInfos = async() => []) {
     '@renderer/utils/cookieManager': manager,
     '../cookieManager': manager,
     '@renderer/utils': { deduplicationList: items => items, toNewMusicInfo: item => item },
-    '@renderer/utils/musicSdk': { tx: { songList: { filterListDetail: items => items.map(item => ({ id: item.mid, source: 'tx', meta: { songId: item.mid } })) } } },
+    '@renderer/utils/musicSdk': { tx: { songList: {
+      getListDetailUrl: id => 'https://c.y.qq.com/qzone/fcg-bin/fcg_ucc_getcdinfo_byids_cp.fcg?disstid=' + id,
+      filterListDetail: items => items.map(item => ({ id: item.mid, source: 'tx', meta: { songId: item.mid } })),
+    } } },
     '@renderer/utils/musicSdk/tx/musicInfo': { getMusicInfos },
     '@renderer/utils/musicSdk/wy/utils/crypto': { eapi: (url, params) => ({ url, params }) },
     '@renderer/utils/musicSdk/mg/musicInfo': { filterMusicInfoListV5: items => items },
@@ -64,6 +67,7 @@ function fixture(respond, cookieOverrides = {}, getMusicInfos = async() => []) {
   }
   Object.assign(imports, { './ipc': qqIPC, '../ipc': { ...imports['../ipc'], ...qqIPC } })
   const { openRemotePlaylist } = load('src/renderer/utils/playlistWriteback/api.ts')
+  const { getRemoteSongs } = load('src/renderer/utils/cookiePlaylistApi.ts')
   return {
     requests, appSetting, authReports, qqEvents,
     onQQRecovery: handler => { recover = handler },
@@ -75,6 +79,7 @@ function fixture(respond, cookieOverrides = {}, getMusicInfos = async() => []) {
     },
     disableQQContext: () => { contextAvailable = false },
     open: (source, mode) => openRemotePlaylist({ source, remoteId: '123', snapshot: { name: 'My list', tracks: [] } }, mode),
+    importQQ: () => getRemoteSongs('tx', appSetting['cookie.tx'], { id: '123' }),
   }
 }
 
@@ -392,6 +397,46 @@ const qqDetail = songs => qqWritebackResponse({
   dirinfo: { dirid: 9, title: 'My list' }, songlist: songs, total_song_num: songs.length,
 })
 const musicKey = 'test-renewed'
+
+test('QQ truncated import and writeback use the same authenticated first detail request', async() => {
+  const songs = [{ id: 11, mid: 'mid11' }, { id: 12, mid: 'mid12' }]
+  for (const [cookie, loginType] of [[cookies.tx, 2], ['wxuin=7; qqmusic_key=W_X_test-session', 1]]) {
+    const f = fixture(url => {
+      if (url.includes('fcg_user_created_diss')) return qqOwnList()
+      if (url.includes('fcg_ucc_getcdinfo_byids_cp')) return response({ code: 0, cdlist: [{ songnum: 2, songlist: songs.slice(0, 1) }] })
+      return qqDetail(songs)
+    }, { tx: cookie })
+    assert.deepEqual((await f.importQQ()).map(song => song.meta.songId), ['mid11', 'mid12'])
+    assert.deepEqual((await (await f.open('tx')).read()).tracks.map(track => track.key), ['mid11', 'mid12'])
+    const [importPage, writebackPage] = f.requests.filter(({ options }) => options.body)
+    assert.deepEqual(importPage, writebackPage)
+    assert.equal(importPage.url, 'https://u.y.qq.com/cgi-bin/musicu.fcg')
+    assert.equal(JSON.parse(importPage.options.body).comm.tmeLoginType, loginType)
+    assert.equal(importPage.options.timeout, 15000)
+    assert.equal(importPage.options.follow_max, 0)
+    assert.equal(importPage.options.sensitive, true)
+  }
+})
+
+test('QQ detail transport retains authentication classification and caller-specific invalid response errors', async() => {
+  for (const [failure, auth] of [
+    [{ statusCode: 401 }, true],
+    [response({ code: 1000 }), true],
+    [response({ code: 0, req: { code: 1000 } }), true],
+    [response({ code: 0, req: { code: 0 } }), false],
+  ]) {
+    const f = fixture(url => {
+      if (url.includes('fcg_user_created_diss')) return qqOwnList()
+      if (url.includes('fcg_ucc_getcdinfo_byids_cp')) return response({ code: 0, cdlist: [{ songnum: 1, songlist: [] }] })
+      return failure
+    })
+    await assert.rejects(f.importQQ(), auth ? /未通过登录校验/ : /tx: failed to load playlist songs/)
+    const session = await f.open('tx')
+    await assert.rejects(session.read(), error => error.code === (auth ? 'login' : 'failed'))
+    assert.equal(f.authReports.length, auth ? 2 : 0)
+    assert.equal(f.requests.filter(({ options }) => options.body).length, 2)
+  }
+})
 
 test('only QQ My Likes writes sign the existing plaintext body and use musics.fcg', async() => {
   const { zzcSign } = createLoader()('src/renderer/utils/musicSdk/tx/utils/crypto.js')

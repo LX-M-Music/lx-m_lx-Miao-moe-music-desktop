@@ -180,7 +180,7 @@ import { useRouter, useRoute } from '@common/utils/vueRouter'
 import { feedSources, feeds, feedLoading, feedError, initHomeFeed, getAndSetHomeFeed } from '@renderer/store/home'
 import { COOKIE_SOURCES, SOURCE_NAME, getCookie, type CookieSource } from '@renderer/utils/cookieManager'
 import { getRemoteSongs } from '@renderer/utils/cookiePlaylistApi'
-import { refreshLoginStatus, loginStatus, countValidLogin } from '@renderer/store/loginStatus'
+import { refreshLoginStatus, loginStatus, countValidLogin, qqLoginVersion } from '@renderer/store/loginStatus'
 import { musicInfo, isPlay } from '@renderer/store/player/state'
 import { playProgress } from '@renderer/store/player/playProgress'
 import { play, playList } from '@renderer/core/player'
@@ -359,17 +359,20 @@ const handleRefresh = () => {
 }
 
 const handleLoginChanged = (source: CookieSource) => {
-  refreshLoginStatus()
-  void getAndSetHomeFeed(source, true)
+  if (source !== 'tx') void getAndSetHomeFeed(source, true)
 }
 
-watch(() => loginStatus.tx, (state, previous) => {
-  if (state === 'valid' && previous !== 'valid') void getAndSetHomeFeed('tx', true)
+let homeReady = false
+watch([() => loginStatus.tx, qqLoginVersion], ([state, version], [previous, previousVersion]) => {
+  if (!homeReady) return
+  if ((state === 'valid' && (previous !== 'valid' || version !== previousVersion)) ||
+    (state === 'none' && previous !== 'none')) void getAndSetHomeFeed('tx', true)
 })
 
 onMounted(async() => {
   await initHomeFeed()
   refreshLoginStatus()
+  homeReady = true
   for (const source of feedSources) void getAndSetHomeFeed(source)
 })
 </script>
