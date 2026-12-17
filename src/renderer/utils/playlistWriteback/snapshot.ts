@@ -16,7 +16,7 @@ export const localPlaylistSnapshot = (list: LX.List.UserListInfo, songs: LX.Musi
     if (song.source === 'kg') {
       track = { key: song.meta.hash?.toLowerCase(), hash: song.meta.hash, name: `${song.singer} - ${song.name}`, albumId: String(song.meta.albumId ?? 0) }
     } else if (song.source === 'tx') {
-      track = { key: String(song.meta.songId), songId: song.meta.id == null ? undefined : String(song.meta.id), songType: song.meta.songType ?? 0 }
+      track = { key: String(song.meta.songId), songId: song.meta.id == null ? undefined : String(song.meta.id), songType: song.meta.songType }
     } else if (song.source === 'mg') {
       track = { key: String(song.meta.songId), songId: String(song.meta.songId), contentId: song.meta.contentId, copyrightId: song.meta.copyrightId }
     } else track = { key: String(song.meta.songId), songId: String(song.meta.songId) }

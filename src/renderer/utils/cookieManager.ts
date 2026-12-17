@@ -19,6 +19,7 @@
 
 import { appSetting } from '@renderer/store/setting'
 import { COOKIE_LOGIN_DEFINITIONS, hasLoginState } from '@common/cookieLogin'
+import { parseQQWebCookie } from '@common/qqWebCookie'
 
 /** 音乐平台标识 */
 export type MusicSource = 'wy' | 'tx' | 'kg' | 'kw' | 'mg'
@@ -98,6 +99,7 @@ export const getCookieValue = (cookie: string, name: string): string | null => {
 export const isCookieValid = (source: MusicSource, cookie?: string): boolean => {
   const c = cookie ?? getCookie(source)
   if (!c.trim()) return false
+  if (source === 'tx') return parseQQWebCookie(c).complete
   const definition = COOKIE_LOGIN_DEFINITIONS[source]
   const names = new Set([...definition.cookieGroups.flat(), ...(definition.storageKeys ?? [])])
   return hasLoginState([...names].map(name => ({ name, value: getCookieValue(c, name) ?? '' })), new Map(), definition)

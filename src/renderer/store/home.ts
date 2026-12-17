@@ -1,9 +1,10 @@
-import { ref, shallowReactive, reactive } from '@common/utils/vueTools'
+import { ref, shallowReactive, reactive, watch } from '@common/utils/vueTools'
 import music from '@renderer/utils/musicSdk'
 import { getHomeFeed, saveHomeFeed } from '@renderer/utils/ipc'
 import type { HomeFeedData, HomePlaylistItem, HomeBoardItem, HomeFavoriteItem, HomeSongItem } from '@renderer/utils/ipc'
 import { getCookie, hasCookie, isCookieValid } from '@renderer/utils/cookieManager'
 import { getRemotePlaylists } from '@renderer/utils/cookiePlaylistApi'
+import { qqLoginVersion } from './loginStatus'
 
 /**
  * 首页推荐数据层（SWR：缓存优先渲染 + 后台刷新）
@@ -68,6 +69,20 @@ export const feedError = reactive<Partial<Record<LX.OnlineSource, boolean>>>({})
 export const currentSource = ref<LX.OnlineSource | ''>('')
 
 let initPromise: Promise<void> | null = null
+const withoutQQPersonalData = (feed: SourceFeedState): SourceFeedState => ({
+  ...feed,
+  playlists: [],
+  playlistsAt: 0,
+  playlistsOffline: false,
+  favorites: [],
+  favoritesAt: 0,
+  favoritesOffline: false,
+})
+watch(qqLoginVersion, () => {
+  if (feeds.tx) feeds.tx = withoutQQPersonalData(feeds.tx)
+  feedLoading.tx = false
+  feedError.tx = false
+}, { flush: 'sync' })
 
 const isStale = (feed: SourceFeedState | undefined) => {
   if (!feed) return true
@@ -83,7 +98,9 @@ export const initHomeFeed = async() => {
       if (data?.sources) {
         for (const [source, feed] of Object.entries(data.sources)) {
           if (feed && feedSources.includes(source as LX.OnlineSource)) {
-            feeds[source as LX.OnlineSource] = { ...emptyFeed(), ...feed }
+            const restored = { ...emptyFeed(), ...feed }
+            // Old caches weren't scoped to a QQ account.
+            feeds[source as LX.OnlineSource] = source === 'tx' ? withoutQQPersonalData(restored) : restored
           }
         }
       }
@@ -100,7 +117,9 @@ export const initHomeFeed = async() => {
 
 const persist = () => {
   const sources: HomeFeedData['sources'] = {}
-  for (const [source, feed] of Object.entries(feeds)) sources[source as LX.OnlineSource] = feed
+  for (const [source, feed] of Object.entries(feeds)) {
+    sources[source as LX.OnlineSource] = source === 'tx' && feed ? withoutQQPersonalData(feed) : feed
+  }
   saveHomeFeed({ lastSource: currentSource.value as LX.OnlineSource, sources })
 }
 
@@ -176,13 +195,17 @@ export const getAndSetHomeFeed = async(source: LX.OnlineSource, isRefresh = fals
   }
   if (feedLoading[source]) return
   feedLoading[source] = true
+  const version = qqLoginVersion.value
+  const isCurrent = () => source !== 'tx' || version === qqLoginVersion.value
   try {
-    feeds[source] = await fetchFeedParts(source, prev)
+    const next = await fetchFeedParts(source, prev)
+    if (!isCurrent()) return
+    feeds[source] = next
     // 推荐歌单拉空且此前无缓存时视为失败，供界面展示重试入口
     feedError[source] = feeds[source].playlists.length == 0
     persist()
   } finally {
-    feedLoading[source] = false
+    if (isCurrent()) feedLoading[source] = false
   }
 }
 

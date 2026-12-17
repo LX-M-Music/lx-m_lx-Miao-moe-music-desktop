@@ -13,7 +13,7 @@ import createWorkers from './worker'
 import { migrateDBData } from './utils/migrate'
 import { setProxyByHost } from '@common/utils/request'
 import { flushStores } from '@main/utils/store'
-import { canNavigateCookieLoginWindow } from '@main/utils/cookieLoginWindow'
+import { canNavigateCookieLoginWindow, isCookieLoginWindow } from '@main/utils/cookieLoginWindow'
 
 export const initGlobalData = () => {
   const envParams = parseEnvParams()
@@ -318,11 +318,14 @@ export const registerDeeplink = (startApp: () => void) => {
 export const listenerAppEvent = (startApp: () => void) => {
   app.on('web-contents-created', (event, contents) => {
     contents.on('will-navigate', (event, navigationUrl) => {
+      if (isCookieLoginWindow(contents)) {
+        if (!canNavigateCookieLoginWindow(contents, navigationUrl)) event.preventDefault()
+        return
+      }
       if (process.env.NODE_ENV !== 'production') {
         console.log('navigation to url:', navigationUrl.length > 130 ? navigationUrl.substring(0, 130) + '...' : navigationUrl)
         return
       }
-      if (canNavigateCookieLoginWindow(contents, navigationUrl)) return
       if (!navigationUrlWhiteList.some(url => url.test(navigationUrl))) {
         event.preventDefault()
         return

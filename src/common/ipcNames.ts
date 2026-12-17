@@ -178,6 +178,9 @@ const modules = {
     download_list_clear: 'download_list_clear',
 
     cookie_login: 'cookie_login',
+    qq_login_status: 'qq_login_status',
+    qq_login_changed: 'qq_login_changed',
+    qq_login_auth_failed: 'qq_login_auth_failed',
     cookie_login_embedded: 'cookie_login_embedded',
     cookie_login_embedded_cancel: 'cookie_login_embedded_cancel',
   },

@@ -6,7 +6,7 @@ interface Dependencies {
   load: () => Promise<SavedState | null>
   save: (state: SavedState) => Promise<void>
   local: (id: string) => Promise<LocalPlaylist | null>
-  open: (playlist: LocalPlaylist) => Promise<RemoteSession>
+  open: (playlist: LocalPlaylist, mode?: 'refresh') => Promise<RemoteSession>
   status: (id: string, status: Status) => void
   lockLocal: <T>(id: string, task: () => Promise<T>) => Promise<T>
 }
@@ -242,7 +242,7 @@ export const createWritebackEngine = (deps: Dependencies) => {
     })
   }
 
-  const refresh = async<T>(id: string, read: () => Promise<T>, apply: (data: T) => Promise<void>) => {
+  const refresh = async(id: string, read: () => Promise<LX.Music.MusicInfo[]>, apply: (data: LX.Music.MusicInfo[]) => Promise<void>) => {
     await init()
     await serialize(id, async() => {
       const binding = bindings[id]
@@ -254,11 +254,12 @@ export const createWritebackEngine = (deps: Dependencies) => {
           schedule(id)
           throw new WritebackError('pending')
         }
-        session = await deps.open(before)
+        session = await deps.open(before, 'refresh')
         assertEnabled(id, binding, session)
       }
-      const data = await read()
-      const remote = await session?.read()
+      const refreshResult = await session?.readForRefresh?.()
+      const data = refreshResult ? refreshResult.songs : await read()
+      const remote = refreshResult ? refreshResult.snapshot : await session?.read()
       await deps.lockLocal(id, async() => {
         const current = await deps.local(id)
         if (before && (!current || current.source !== before.source || current.remoteId !== before.remoteId || !snapshotEqual(before.snapshot, current.snapshot))) throw new WritebackError('pending')

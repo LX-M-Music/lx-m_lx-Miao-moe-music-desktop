@@ -36,7 +36,8 @@ function fixture(t, initial = {}) {
         ownerId: state.ownerId, capabilities: state.capabilities ?? { rename: true, order: true },
         setGuard: check => { guard = check },
         assertActive: () => { guard(); if (state.ownerId !== ownerId) throw Error('account changed') },
-        read: async() => clone(state.remote),
+        read: async() => { state.onRead?.(); return clone(state.remote) },
+        readForRefresh: state.readForRefresh,
         add: async tracks => {
           guard()
           assert(state.saved.lists.list.inFlight, 'intent must be durable before a write')
@@ -418,4 +419,37 @@ test('changing the target of an otherwise identical list during a cloud fetch pr
   finish.resolve([])
   await assert.rejects(refresh, error => error.code === 'pending')
   assert.equal(applied, false)
+})
+
+
+test('bound QQ refresh applies a single authenticated read and accepts a confirmed clear to zero', async t => {
+  let details = 0
+  let postEnableReads = 0
+  const songs = [{ id: 'c' }]
+  const { engine, state } = fixture(t, {
+    local: { source: 'tx', remoteId: '123', snapshot: snapshot(['a', 'b']) },
+    capabilities: { rename: false, order: false },
+    readForRefresh: async() => ++details === 1
+      ? { songs, snapshot: snapshot(['c']) }
+      : { songs: [], snapshot: snapshot([]) },
+  })
+  await engine.setEnabled('list', true)
+  state.onRead = () => { postEnableReads++ }
+  const fallback = async() => assert.fail('must not request a second playlist')
+  await engine.refresh('list', fallback, async data => {
+    assert.deepEqual(data, songs)
+    state.local.snapshot = snapshot(['c'])
+  })
+  assert.deepEqual(state.saved.lists.list.remote, snapshot(['c']))
+  assert.deepEqual(state.local.snapshot, snapshot(['c']))
+  await engine.refresh('list', fallback, async data => {
+    assert.deepEqual(data, [])
+    state.local.snapshot = snapshot([])
+  })
+  assert.deepEqual(state.saved.lists.list.remote, snapshot([]))
+  assert.deepEqual(state.saved.lists.list.local, snapshot([]))
+  assert.deepEqual(state.local.snapshot, snapshot([]))
+  assert.deepEqual(state.calls, [])
+  assert.equal(postEnableReads, 0)
+  assert.equal(details, 2)
 })

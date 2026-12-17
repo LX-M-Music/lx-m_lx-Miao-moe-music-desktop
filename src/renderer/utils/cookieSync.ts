@@ -6,6 +6,8 @@ import { COOKIE_SOURCES, SOURCE_NAME, getCookie, hasCookie, isCookieRecognized, 
 import { getRemotePlaylists, getRemoteSongs, type RemotePlaylist, type CookieSyncResult, type CookieSyncDetail } from './cookiePlaylistApi'
 import { refreshBoundPlaylist } from './playlistWriteback'
 import { queuePlaylistSync } from './syncQueue'
+import { getQQLoginContext } from './ipc'
+import { qqCookieTag } from './qqAccount'
 import { appSetting } from '@renderer/store/setting'
 import { beginSync, progressSync, finishSync } from '@renderer/store/syncStatus'
 import { readPlatformSelection } from './platformSyncSelection'
@@ -34,7 +36,22 @@ const syncSource = async(source: CookieSource, cookie: string, captured?: Remote
   const sourceKey = 'cookie:' + source
   beginSync(sourceKey, `${SOURCE_NAME[source]} 歌单同步`)
   let all: RemotePlaylist[]
-  try { all = await getRemotePlaylists(source, cookie, captured) } catch (error) { finishSync(sourceKey, error); throw error }
+  let qqStart: Awaited<ReturnType<typeof getQQLoginContext>> | undefined
+  const currentCookie = async() => {
+    const active = getCookie(source)
+    if (qqStart) {
+      const current = await getQQLoginContext()
+      if (!current.pending && current.version === qqStart.version && current.cookieTag === qqCookieTag(active)) return active
+    } else if (active === cookie) return active
+    throw new Error('平台登录信息已改变，请重新同步')
+  }
+  try {
+    if (source === 'tx') {
+      qqStart = await getQQLoginContext().catch(() => undefined)
+      if (qqStart && (qqStart.pending || qqStart.cookieTag !== qqCookieTag(cookie))) throw new Error('平台登录信息已改变，请重新同步')
+    }
+    all = await getRemotePlaylists(source, cookie, captured)
+  } catch (error) { finishSync(sourceKey, error); throw error }
   const choice = readPlatformSelection(appSetting['sync.platform.selection'])[source]
   const selected = new Set(choice?.ids ?? [])
   const playlists = all.filter(list => !choice || choice.mode === 'all' || (choice.mode === 'include' ? selected.has(list.id) : !selected.has(list.id)))
@@ -48,9 +65,9 @@ const syncSource = async(source: CookieSource, cookie: string, captured?: Remote
     beginSync(key, `${SOURCE_NAME[source]} · ${playlist.name}`)
     try {
       let songs: LX.Music.MusicInfo[] = []
-      await refreshBoundPlaylist(buildSyncListId(source, playlist.id), async() => getRemoteSongs(source, cookie, playlist), async result => {
+      await refreshBoundPlaylist(buildSyncListId(source, playlist.id), async() => getRemoteSongs(source, await currentCookie(), playlist), async result => {
         songs = result
-        if (getCookie(source) !== cookie) throw new Error('平台登录信息已改变，请重新同步')
+        await currentCookie()
         await syncOnePlaylist(source, playlist, songs)
       })
       listCount++

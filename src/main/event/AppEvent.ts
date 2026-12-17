@@ -5,6 +5,16 @@ import type { BrowserWindow } from 'electron'
 import { log } from '@common/utils'
 
 export class Event extends EventEmitter {
+  private qqVersion = 0
+  private qqUpdatesPending = 0
+
+  qqCredential() {
+    return { cookie: global.lx.appSetting['cookie.tx'], version: this.qqVersion, pending: this.qqUpdatesPending > 0 }
+  }
+
+  qq_cookie_committed() {
+    this.emit('qq_cookie_committed')
+  }
   // closeAll() {
   //   this.emit(COMMON_EVENT_NAME.closeAll)
   // }
@@ -35,20 +45,32 @@ export class Event extends EventEmitter {
    */
   // Keep the original promise so legacy callers can ignore it while the rejection is logged below.
   // eslint-disable-next-line @typescript-eslint/promise-function-async
-  update_config(setting: Partial<LX.AppSetting>) {
-    const task = updateSetting(setting).then(({ setting: newSetting, updatedSettingKeys, updatedSetting }) => {
-      this.config_committed(newSetting, updatedSettingKeys, updatedSetting)
+  update_config(setting: Partial<LX.AppSetting>, guard?: (current: LX.AppSetting) => boolean) {
+    const manualQQUpdate = !guard && Object.hasOwn(setting, 'cookie.tx')
+    // Invalidate work at enqueue time, including A → B → A in a single disk-write batch.
+    if (manualQQUpdate) {
+      this.qqVersion++
+      this.qqUpdatesPending++
+    }
+    const task = updateSetting(setting, false, guard).then(({ setting: newSetting, updatedSettingKeys, updatedSetting, applied }) => {
+      if (applied) this.config_committed(newSetting, updatedSettingKeys, updatedSetting, true)
+      return applied
+    }).finally(() => {
+      if (manualQQUpdate && --this.qqUpdatesPending === 0) this.qq_cookie_committed()
     })
     void task.catch(error => { log.error(error) })
     return task
   }
 
-  config_committed(setting: LX.AppSetting, keys: Array<keyof LX.AppSetting>, changed: Partial<LX.AppSetting>) {
+  config_committed(setting: LX.AppSetting, keys: Array<keyof LX.AppSetting>, changed: Partial<LX.AppSetting>, qqMutationAlreadyHandled = false) {
+    const qqChanged = !qqMutationAlreadyHandled && keys.includes('cookie.tx')
+    if (qqChanged) this.qqVersion++
     global.lx.appSetting = setting
     if (!keys.length) return
     // Listener failures must not turn a committed save into an apparent disk failure.
     try { this.emit('update_config', setting) } catch (error) { log.error(error) }
     try { this.updated_config(keys, changed) } catch (error) { log.error(error) }
+    if (qqChanged && !this.qqUpdatesPending) this.qq_cookie_committed()
   }
 
   system_theme_change(isDark: boolean) {
