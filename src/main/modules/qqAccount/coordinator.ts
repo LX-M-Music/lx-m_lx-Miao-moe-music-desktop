@@ -2,7 +2,8 @@ import { parseQQWebCookie, type QQLoginSnapshot, type QQLoginState } from '@comm
 import type { QQIdentityResult, QQRenewalResult } from './protocol'
 
 const hour = 60 * 60_000
-const defaultInterval = 24 * hour
+const day = 24 * hour
+const defaultInterval = 2 * day
 const backoff = 30 * 60_000
 
 type Trigger = 'startup' | 'foreground' | 'timer' | 'cookie' | 'auth'
@@ -18,22 +19,24 @@ interface Dependencies {
 }
 
 const getRenewalTime = (credential: ReturnType<typeof parseQQWebCookie>) => {
-  const age = Number(credential.get('psrf_musickey_createtime'))
-  const expires = Number(credential.get('psrf_musickey_expiresAt'))
-  const lifetime = Number.isSafeInteger(expires) && age > 0 && expires > age
-    ? expires - age
-    : Number(credential.get('keyExpiresIn') || credential.get('key_expires_in'))
-  const validLifetime = Number.isSafeInteger(lifetime) && lifetime > 0
-  // Reserve time for a failed request to retry before the music key expires.
-  const interval = validLifetime ? lifetime * 1000 - Math.min(hour, lifetime * 200) : defaultInterval
-  return Number.isSafeInteger(age) && age > 0 ? age * 1000 + interval : 0
+  const created = Number(credential.get('psrf_musickey_createtime'))
+  const hasCreation = Number.isSafeInteger(created) && created > 0
+  const explicitExpiry = Number(credential.get('psrf_musickey_expiresAt'))
+  const lifetime = Number(credential.get('keyExpiresIn') || credential.get('key_expires_in'))
+  const expires = Number.isSafeInteger(explicitExpiry) && explicitExpiry > 0
+    ? explicitExpiry
+    : hasCreation && Number.isSafeInteger(lifetime) && lifetime > 0 ? created + lifetime : 0
+  if (!expires) return hasCreation ? created * 1000 + defaultInterval : 0
+  const validFor = hasCreation ? (expires - created) * 1000 : 0
+  // Very short keys must not be due again as soon as a renewal succeeds.
+  const lead = validFor > 0 && validFor <= day ? Math.min(hour, validFor / 5) : day
+  return expires * 1000 - lead
 }
 
 export const createQQAccountCoordinator = (deps: Dependencies) => {
   let snapshot: QQLoginSnapshot = { state: 'none', version: -1, sequence: 0 }
   let retryAt = 0
   let nextRenewalAt = 0
-  let lastVerifiedAt = 0
   let flight: { version: number, promise: Promise<boolean> } | undefined
   let provisional: { before: string, cookie: string } | undefined
 
@@ -45,7 +48,7 @@ export const createQQAccountCoordinator = (deps: Dependencies) => {
 
   const reset = (current: QQAccountCredential) => {
     if (current.version === snapshot.version) return
-    retryAt = nextRenewalAt = lastVerifiedAt = 0
+    retryAt = nextRenewalAt = 0
     provisional = undefined
     const state = current.pending ? 'checking' : !current.cookie ? 'none' : parseQQWebCookie(current.cookie).complete ? 'checking' : 'incomplete'
     setState(current.version, state)
@@ -72,7 +75,8 @@ export const createQQAccountCoordinator = (deps: Dependencies) => {
     const now = deps.now()
     const credential = parseQQWebCookie(before.cookie)
     const due = credential.canRenew && now >= (nextRenewalAt || getRenewalTime(credential))
-    if (now < retryAt || (reason !== 'auth' && reason !== 'cookie' && reason !== 'startup' && !retryAt && !due && now - lastVerifiedAt < hour)) return Promise.resolve(false)
+    if (now < retryAt) return Promise.resolve(false)
+    if (!due && !provisional && !retryAt && (reason === 'foreground' || reason === 'timer')) return Promise.resolve(false)
     const next = { version: before.version, promise: Promise.resolve(false) }
     flight = next
     next.promise = (async() => {
@@ -80,15 +84,18 @@ export const createQQAccountCoordinator = (deps: Dependencies) => {
       if (prevState !== 'valid') setState(before.version, 'checking')
       const retryCandidate = provisional?.before === before.cookie ? provisional.cookie : undefined
       provisional = undefined
-      let verification: QQIdentityResult = retryCandidate ? 'unknown' : await verify(before.cookie)
+      let verification: QQIdentityResult = retryCandidate || due ? 'unknown' : await verify(before.cookie)
       if (!stillCurrent(before)) return false
       let renewed = false
       let attempted = false
-      lastVerifiedAt = deps.now()
-      if (retryCandidate != null || (credential.canRenew && (verification === 'invalid' || (verification === 'valid' && due)))) {
+      if (retryCandidate != null || due || (credential.canRenew && verification === 'invalid')) {
         attempted = true
         const result = retryCandidate ? { cookie: retryCandidate } : await deps.renew(before.cookie).catch(() => 'unknown' as const)
         if (!stillCurrent(before)) return false
+        if (result === 'declined' && due) {
+          verification = await verify(before.cookie)
+          if (!stillCurrent(before)) return false
+        }
         if (result === 'unknown' && verification === 'invalid') verification = 'unknown'
         if (typeof result !== 'string') {
           const candidate = result.cookie
@@ -115,16 +122,19 @@ export const createQQAccountCoordinator = (deps: Dependencies) => {
             }
           }
           if (renewed || (candidate === before.cookie && nextIdentity === 'valid')) {
-            const serverTime = getRenewalTime(parseQQWebCookie(candidate))
-            nextRenewalAt = serverTime > deps.now() ? serverTime : deps.now() + defaultInterval
-            attempted = false
+            const refreshed = parseQQWebCookie(candidate)
+            const checkedAt = deps.now()
+            const serverTime = getRenewalTime(refreshed)
+            nextRenewalAt = serverTime || (refreshed.key !== credential.key ? checkedAt + defaultInterval : 0)
+            attempted = nextRenewalAt <= checkedAt
           }
         }
       }
       if (attempted || verification !== 'valid') retryAt = deps.now() + backoff
       else retryAt = 0
       const state = verification === 'invalid' ? 'expired'
-        : verification === 'valid' || (verification === 'unknown' && !attempted && prevState === 'valid' && reason !== 'auth') ? 'valid'
+        : verification === 'valid' ||
+          (verification === 'unknown' && prevState === 'valid' && reason !== 'auth' && (!attempted || (due && !provisional))) ? 'valid'
           : 'unverified'
       setState(before.version, state)
       deps.log({ reason, state, renewed, elapsedMs: deps.now() - now })

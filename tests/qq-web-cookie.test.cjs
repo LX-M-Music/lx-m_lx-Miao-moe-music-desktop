@@ -78,31 +78,122 @@ function fixture({ cookie = fake.a, verify = async() => 'valid', renew = async()
   }
 }
 
-test('startup verifies a fresh credential, scheduled check renews once and publishes persisted result', async() => {
-  const f = fixture({ cookie: timeCookie() })
+test('startup establishes desktop login, but periodic pre-window checks do not query QQ', async() => {
+  const calls = []
+  const f = fixture({
+    cookie: timeCookie(),
+    verify: async cookie => { calls.push(cookie === next ? 'verify-new' : 'verify-old'); return 'valid' },
+    renew: async() => { calls.push('renew'); return { cookie: next } },
+  })
   await f.check('startup')
+  f.advance(48 * 3600_000 - 1)
   await f.check('foreground')
+  await f.check('timer')
   assert.equal(f.getSnapshot().state, 'valid')
-  assert.equal(f.renewCount(), 0)
-  f.advance(24 * 3600_000)
+  assert.deepEqual(calls, ['verify-old'])
+  f.advance(1)
   const a = f.check('timer')
   const b = f.check('auth')
   assert.equal(a, b)
   await Promise.all([a, b])
-  assert.equal(f.renewCount(), 1)
+  assert.deepEqual(calls, ['verify-old', 'renew', 'verify-new'])
   assert.equal(f.currentCookie(), next)
   assert.equal(f.writes.length, 1)
   assert.equal(f.getSnapshot().state, 'valid')
   assert(!/sentinel|new_key/.test(JSON.stringify(f.logs)))
 })
 
-test('server music-key deadline governs schedule; OAuth access expiry is not the music-key expiry', async() => {
-  const f = fixture({ cookie: timeCookie() + '; psrf_musickey_expiresAt=1760080000; psrf_access_token_expiresAt=1' })
-  await f.check('startup')
+test('a transient startup verification failure retries before the renewal window', async() => {
+  for (const cookie of [timeCookie(), fake.wx]) {
+    let checks = 0
+    const f = fixture({ cookie, verify: async() => ++checks === 1 ? 'unknown' : 'valid' })
+    await f.check('startup')
+    assert.equal(f.getSnapshot().state, 'unverified')
+    f.advance(30 * 60_000 - 1)
+    await f.check('foreground')
+    assert.equal(checks, 1)
+    f.advance(1)
+    await f.check('timer')
+    assert.equal(checks, 2)
+    assert.equal(f.renewCount(), 0)
+    assert.equal(f.getSnapshot().state, 'valid')
+  }
+})
+
+test('72h key renews 24h before the deadline; OAuth access expiry is unrelated', async() => {
+  const expiry = (now + 72 * 3600_000) / 1000
+  for (const metadata of ['; psrf_musickey_expiresAt=' + expiry, '; key_expires_in=259200']) {
+    const f = fixture({ cookie: timeCookie() + metadata + '; psrf_access_token_expiresAt=1' })
+    f.advance(48 * 3600_000 - 1)
+    await f.check('timer')
+    assert.equal(f.renewCount(), 0)
+    f.advance(1)
+    await f.check('startup')
+    assert.equal(f.renewCount(), 1)
+  }
+})
+
+test('a successful reply with the same known expiry retries after the normal backoff', async() => {
+  const before = timeCookie() + '; psrf_musickey_expiresAt=' + (now + 72 * 3600_000) / 1000
+  for (const after of [before, before.replace('sentinel_access', 'new_access')]) {
+    const f = fixture({ cookie: before, renew: async() => ({ cookie: after }) })
+    f.advance(48 * 3600_000)
+    await f.check('timer')
+    assert.equal(f.renewCount(), 1)
+    assert.equal(f.currentCookie(), after)
+    assert.equal(f.getSnapshot().state, 'valid')
+    f.advance(30 * 60_000 - 1)
+    await f.check('foreground')
+    assert.equal(f.renewCount(), 1)
+    f.advance(1)
+    await f.check('timer')
+    assert.equal(f.renewCount(), 2)
+  }
+})
+
+test('a validated rotated key without timestamps waits 48 hours before renewing again', async() => {
+  const f = fixture({ cookie: timeCookie() })
+  f.advance(48 * 3600_000)
+  assert.equal(await f.check('timer'), true)
+  assert.equal(f.currentCookie(), next)
+  f.advance(48 * 3600_000 - 1)
+  await f.check('timer')
+  await f.check('foreground')
+  assert.equal(f.renewCount(), 1)
+  f.advance(1)
+  await f.check('timer')
+  assert.equal(f.renewCount(), 2)
+})
+
+test('a short music-key lifetime retains a small lead rather than renewing immediately', async() => {
+  const f = fixture({ cookie: timeCookie() + '; keyExpiresIn=7200' })
+  f.advance(5760_000 - 1)
+  await f.check('timer')
   assert.equal(f.renewCount(), 0)
-  f.advance(80000 * 1000 - 3600_000)
+  f.advance(1)
   await f.check('timer')
   assert.equal(f.renewCount(), 1)
+})
+
+test('due renewal checks the old key only after a definite business failure', async() => {
+  for (const [result, oldProfile, final] of [
+    ['declined', 'valid', 'valid'],
+    ['declined', 'invalid', 'expired'],
+    ['declined', 'unknown', 'unverified'],
+    ['unknown', 'invalid', 'unverified'],
+  ]) {
+    const calls = []
+    const before = timeCookie(-50 * 3600_000)
+    const f = fixture({
+      cookie: before,
+      verify: async cookie => { assert.equal(cookie, before); calls.push('verify-old'); return oldProfile },
+      renew: async() => { calls.push('renew'); return result },
+    })
+    await f.check('startup')
+    assert.deepEqual(calls, result === 'declined' ? ['renew', 'verify-old'] : ['renew'])
+    assert.equal(f.currentCookie(), before)
+    assert.equal(f.getSnapshot().state, final)
+  }
 })
 
 test('transport failure preserves existing credential, avoids false expired state, respects 30 min backoff', async() => {
@@ -299,8 +390,29 @@ test('QQ profile can confirm matching account ID without a nickname and respects
   assert.equal(calls, 3)
 })
 
+test('renewal accepts any explicit nonzero business code as a failure, without broadening profile invalidation', async() => {
+  let statusCode = 200
+  let body
+  const { verifyQQWebIdentity, renewQQWebCookie } = loader({
+    '@common/utils': { log: { info() {} } },
+    '@common/utils/request': { request: async() => ({ statusCode, raw: Buffer.from(JSON.stringify(body)) }) },
+  })('src/main/modules/qqAccount/protocol.ts')
+  for (const response of [{ code: 24 }, { code: 0, req_0: { code: 2001 } }]) {
+    body = response
+    assert.equal(await renewQQWebCookie(fake.a), 'declined')
+    assert.equal(await verifyQQWebIdentity(fake.a), 'unknown')
+  }
+  for (const response of [{}, { code: 0 }, { code: 0, req_0: { code: 0 } }]) {
+    body = response
+    assert.equal(await renewQQWebCookie(fake.a), 'unknown')
+  }
+  statusCode = 500
+  body = { code: 24 }
+  assert.equal(await renewQQWebCookie(fake.a), 'unknown')
+})
+
 test('an unverified renewal candidate is not persisted or announced as valid', async() => {
-  const before = timeCookie(-30 * 3600_000)
+  const before = timeCookie(-50 * 3600_000)
   const f = fixture({ cookie: before, verify: async value => value === before ? 'invalid' : 'unknown' })
   assert.equal(await f.check('startup'), false)
   assert.equal(f.writes.length, 0)
@@ -308,15 +420,20 @@ test('an unverified renewal candidate is not persisted or announced as valid', a
   assert.notEqual(f.getSnapshot().state, 'valid')
 })
 
-test('a failed periodic verification does not overwrite a prior valid session', async() => {
-  let state = 'valid'
-  const f = fixture({ cookie: fake.b, verify: async() => state })
+test('nonrenewable credentials skip quiet checks but still verify on startup, cookie changes and auth failures', async() => {
+  const checks = []
+  const f = fixture({ cookie: fake.b, verify: async cookie => { checks.push(cookie); return 'valid' } })
   await f.check('startup')
-  f.advance(3600_000)
-  state = 'unknown'
+  f.advance(72 * 3600_000)
   await f.check('timer')
+  await f.check('foreground')
+  assert.deepEqual(checks, [fake.b])
+  f.move(fake.wx)
+  await f.check('cookie')
+  await f.check('auth')
+  assert.deepEqual(checks, [fake.b, fake.wx, fake.wx])
+  assert.equal(f.renewCount(), 0)
   assert.equal(f.getSnapshot().state, 'valid')
-  assert.equal(f.currentCookie(), fake.b)
 })
 
 test('a successful renewal reply cannot dispatch a second read after leave and return to the same account', async() => {
@@ -342,7 +459,7 @@ test('a successful renewal reply cannot dispatch a second read after leave and r
 })
 
 test('a transient profile failure rechecks the rotated QQ key rather than renewing an invalidated old key', async() => {
-  const before = timeCookie(-30 * 3600_000)
+  const before = timeCookie(-50 * 3600_000)
   let oldRevoked = false
   let candidateChecks = 0
   const f = fixture({
@@ -376,7 +493,7 @@ test('a transient profile failure rechecks the rotated QQ key rather than renewi
 })
 
 test('a provisional QQ candidate is discarded after changing accounts and returning to the original cookie', async() => {
-  const before = timeCookie(-30 * 3600_000)
+  const before = timeCookie(-50 * 3600_000)
   let candidateChecks = 0
   let renewed = false
   const f = fixture({

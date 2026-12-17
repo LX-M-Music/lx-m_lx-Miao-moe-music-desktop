@@ -101,7 +101,8 @@ export const renewQQWebCookie = async(cookie: string): Promise<QQRenewalResult> 
   const { body, statusCode } = await post('renew', credential, cookie, payload)
   const result = body?.req_0
   const data = result?.data
-  if (statusCode === 401 || (statusCode === 200 && hasQQLoginRejection(body?.code, body?.code === 0 ? result?.code : undefined))) return 'declined'
+  const code = safeCode(body?.code === 0 ? result?.code : body?.code)
+  if (statusCode === 401 || (statusCode === 200 && code !== undefined && code !== 0)) return 'declined'
   if (statusCode !== 200 || body?.code !== 0 || result?.code !== 0 || typeof data?.musickey !== 'string' || !hasQQCookieValue(data.musickey.trim()) || data.musickey.trim() === '0' || data.musickey.includes(';')) return 'unknown'
   const suppliedId = data.str_musicid ?? data.musicid
   if (suppliedId != null && !matchingId(suppliedId, accountId)) return 'unknown'
