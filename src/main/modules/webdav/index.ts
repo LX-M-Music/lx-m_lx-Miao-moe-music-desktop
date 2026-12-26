@@ -102,6 +102,14 @@ const connection = (settings: LX.AppSetting, directory: string): LX.WebDAV.Confi
   directory,
 })
 
+export const readWebDAVSourceBackup = async(): Promise<string> => {
+  const settings = global.lx.appSetting
+  const client = createClient(connection(settings, settings['sync.webdav.playlistsDirectory']), 'user_apis.json')
+  const { content } = await client.read()
+  if (content == null) throw new WebDAVError('missing_remote')
+  return content
+}
+
 type Pending = Record<string, LX.WebDAV.ConflictSnapshot['items']>
 const targetIdentity = (config: LX.WebDAV.Config, fileName?: string) => {
   try {

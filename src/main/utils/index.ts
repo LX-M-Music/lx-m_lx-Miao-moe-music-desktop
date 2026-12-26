@@ -114,7 +114,7 @@ const applyInitSetting = (setting: LX.AppSetting) => {
   }
 }
 
-export const updateSetting = async(setting?: Partial<LX.AppSetting>, isInit: boolean = false) => {
+export const updateSetting = async(setting?: Partial<LX.AppSetting>, isInit: boolean = false, canApply?: (current: LX.AppSetting) => boolean) => {
   const electronStore_config = getStore(STORE_NAMES.APP_SETTINGS)
 
   if (isInit) {
@@ -123,12 +123,15 @@ export const updateSetting = async(setting?: Partial<LX.AppSetting>, isInit: boo
   }
   const requested = { ...setting }
   let result: ReturnType<typeof mergeSetting>
+  let applied = false
   await electronStore_config.update(current => {
-    result = mergeSetting(isInit ? { ...defaultSetting } : current.setting ?? global.lx.appSetting, requested)
+    const previous = (isInit ? { ...defaultSetting } : current.setting ?? global.lx.appSetting) as LX.AppSetting
+    applied = !canApply || canApply(previous)
+    result = mergeSetting(previous, applied ? requested : {})
     result.setting.version = defaultSetting.version
     return { version: result.setting.version, setting: result.setting }
   })
-  return result!
+  return { ...result!, applied }
 }
 
 /**

@@ -42,15 +42,14 @@ material-modal(:show="modelValue" bg-close teleport="#view" @close="handleClose"
 
 <script>
 import { formatError } from '@common/utils/errorMessage'
-import { removeUserApi, showSelectDialog, setAllowShowUserApiUpdateAlert } from '@renderer/utils/ipc'
-import { readFileLimited } from '@common/utils/nodejs'
+import { showSelectDialog, setAllowShowUserApiUpdateAlert } from '@renderer/utils/ipc'
 import { isMusicFreeSource } from '@common/musicFree'
 import { openUrl } from '@common/utils/electron'
-import apiSourceInfo from '@renderer/utils/musicSdk/api-source-info'
+import { removeLxSource } from '@renderer/core/apiSource'
 import { userApi } from '@renderer/store'
-import { appSetting, updateSetting } from '@renderer/store/setting'
+import { appSetting } from '@renderer/store/setting'
 import { computed, ref, reactive, watch } from '@common/utils/vueTools'
-import { importCustomSource } from '@renderer/core/customSourceImport'
+import { importCustomSource, importLocalCustomSource } from '@renderer/core/customSourceImport'
 import { musicFreePlugins, initMusicFreeSources, removeMusicFree, configureMusicFree } from '@renderer/store/musicFree'
 
 import UserApiOnlineImportModal from './UserApiOnlineImportModal.vue'
@@ -119,7 +118,7 @@ export default {
         title: this.$t('user_api__import_file'),
         properties: ['openFile', 'multiSelections'],
         filters: [
-          { name: 'LX / MusicFree', extensions: ['js', 'json'] },
+          { name: 'LX / MusicFree', extensions: ['js', 'json', 'lxmc'] },
           { name: 'All Files', extensions: ['*'] },
         ],
       })
@@ -130,8 +129,7 @@ export default {
         for (const filePath of result.filePaths) {
           const fileName = filePath.split(/[\\/]/).pop() ?? filePath
           try {
-            const data = await readFileLimited(filePath, 2 * 1024 * 1024)
-            const imported = await importCustomSource({ script: data.toString('utf8') })
+            const imported = await importLocalCustomSource(filePath)
             count += imported.imported.length
             errors.push(...imported.errors.map(error => `${fileName}: ${error}`))
           } catch (err) { errors.push(`${fileName}: ${formatError(err, '', 'SOURCE_IMPORT_FAILED')}`) }
@@ -151,11 +149,7 @@ export default {
     async handleRemove(api) {
       await this.run(async() => {
         if (isMusicFreeSource(api.id)) return removeMusicFree(api.id)
-        if (appSetting['common.apiSource'] == api.id) {
-          const backApi = apiSourceInfo.find(api => !api.disabled) ?? userApi.list.find(item => item.id !== api.id)
-          await updateSetting({ 'common.apiSource': backApi?.id ?? '' })
-        }
-        userApi.list = await removeUserApi([api.id])
+        await removeLxSource(api.id)
       })
     },
     handleClose() {

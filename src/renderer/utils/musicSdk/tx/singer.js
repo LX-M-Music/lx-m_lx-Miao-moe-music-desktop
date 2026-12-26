@@ -47,6 +47,7 @@ export const filterMusicInfoItem = item => {
     albumMid,
     interval: formatPlayTime(item.interval),
     songId: item.id,
+    songType: item.type,
     songmid: item.mid,
     strMediaMid: item.file.media_mid,
     img: (albumId === '' || albumId === '空')

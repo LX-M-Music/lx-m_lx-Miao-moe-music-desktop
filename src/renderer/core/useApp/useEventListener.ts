@@ -2,6 +2,8 @@ import {
   minWindow,
   onFocus,
   onSettingChanged,
+  onQQLoginChanged,
+  getQQLoginContext,
   onThemeChange,
   openDevTools,
   quitApp,
@@ -18,6 +20,7 @@ import {
   isShowAnimation,
   mergeSetting,
 } from '@renderer/store/setting'
+import { applyQQLoginSnapshot } from '@renderer/store/loginStatus'
 
 import {
   onBeforeUnmount,
@@ -85,6 +88,9 @@ export default () => {
     window.app_event.configUpdate(setting)
   })
 
+  const rQQLogin = onQQLoginChanged(({ params }) => { applyQQLoginSnapshot(params) })
+  void getQQLoginContext().then(applyQQLoginSnapshot, () => {})
+
   const rFocus = onFocus(() => {
     clearDownKeys()
   })
@@ -126,6 +132,7 @@ export default () => {
     window.key_event.off('key_mod+a_down', handle_selection)
     document.body.removeEventListener('click', handleBodyClick)
     rSetConfig()
+    rQQLogin()
     rFocus()
     rThemeChange()
   })

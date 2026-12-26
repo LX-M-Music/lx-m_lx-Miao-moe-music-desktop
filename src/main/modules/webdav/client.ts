@@ -38,7 +38,7 @@ export const resolveConfig = (config: LX.WebDAV.Config, fileName = FILE_NAME) =>
   if (parts.some(part => part == '.' || part == '..' || /[\\\x00-\x1f]/.test(part))) throw new WebDAVError('invalid_config')
   const directories = parts.map((_, index) => new URL(parts.slice(0, index + 1).map(encodeURIComponent).join('/') + '/', base))
   const directory = directories[directories.length - 1] ?? base
-  if (![FILE_NAME, 'playlists.json', 'lists.json'].includes(fileName)) throw new WebDAVError('invalid_config')
+  if (![FILE_NAME, 'playlists.json', 'lists.json', 'user_apis.json'].includes(fileName)) throw new WebDAVError('invalid_config')
   const file = new URL(fileName, directory)
   return { base, directories, directory, file, identity: `${file.href}\n${config.username}` }
 }

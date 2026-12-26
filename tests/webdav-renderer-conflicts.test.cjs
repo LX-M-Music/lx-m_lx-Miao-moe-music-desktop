@@ -222,7 +222,7 @@ function configurationFixture({ clean = false, confirmed = true, failSave = fals
   const { computed, reactive, watch, nextTick } = require('vue')
   const source = fs.readFileSync('src/renderer/views/Setting/components/SettingSync/SyncWebDAV.vue', 'utf8')
   const saved = { value: false }, saving = { value: false }, saveError = { value: '' }
-  const disabled = { value: false }
+  const disabled = { value: false }, sourceImporting = { value: false }, sourceStatus = { value: '' }
   const connectionKeys = ['url', 'username', 'password', 'directory', 'playlistsDirectory']
   const old = Object.fromEntries(connectionKeys.map(key => ['sync.webdav.' + key, 'old-' + key]))
   if (autoSync !== undefined) Object.assign(old, { 'sync.webdav.enable': true, 'sync.webdav.autoSync': autoSync, 'sync.webdav.interval': 5 })
@@ -237,7 +237,7 @@ function configurationFixture({ clean = false, confirmed = true, failSave = fals
   const targets = []
   const webdav = reactive({ busy: false, operation: null, result: null })
   const deps = {
-    form, saved, saving, saveError, dirty, disabled, connectionKeys,
+    form, saved, saving, saveError, sourceImporting, sourceStatus, dirty, disabled, connectionKeys,
     t: value => value, formatError: error => String(error), getErrorInfo: error => error,
     updateSetting: async patch => {
       calls.push(['save', patch])
@@ -262,12 +262,14 @@ function configurationFixture({ clean = false, confirmed = true, failSave = fals
     dialog: { confirm: async () => { calls.push(['confirm']); return confirmed } },
     selected: { value: [] }, sectionNames: () => '',
     inspectConflicts: async () => calls.push(['inspect']),
+    readWebDAVSourceBackup: async () => { calls.push(['source']); return 'source' },
+    importWebDAVSourceBackup: async () => ({ imported: [], errors: [] }),
     intervalInput: { value: '5' },
   }
   const code = ts.transpileModule(source.slice(source.indexOf('const saveConnection ='), source.indexOf('</script>')), {
     compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
   }).outputText
-  const api = new Function(...Object.keys(deps), code + '\nreturn { saveConnection, run }')(...Object.values(deps))
+  const api = new Function(...Object.keys(deps), code + '\nreturn { saveConnection, run, importSources }')(...Object.values(deps))
   const scheduler = autoSync === undefined ? undefined : scheduleFixture(setting, webdav, deps.runWebDAVAction)
   return { ...api, form, saved, saving, disabled, saveError, old, setting, calls, replies, targets, scheduler }
 }
@@ -303,16 +305,17 @@ test('test and save captures draft, waits for success, saves all five fields ato
 
 test('manual actions use one successful probe and one save on a dirty draft, or neither on unchanged config', async () => {
   for (const clean of [false, true]) {
-    for (const operation of ['sync', 'upload', 'download']) {
+    for (const operation of ['sync', 'upload', 'download', 'import']) {
       const f = configurationFixture({ clean })
-      await f.run(operation)
+      if (operation === 'import') await f.importSources()
+      else await f.run(operation)
       const expected = [
         ...(['upload', 'download'].includes(operation) ? [['confirm']] : []),
         ...(clean ? [] : [['action', 'test'], ['save']]),
-        ['action', operation],
+        ...(operation === 'import' ? [['source']] : [['action', operation]]),
       ]
       assert.deepEqual(f.calls.map(call => call[0] === 'action' ? call.slice(0, 2) : call.slice(0, 1)), expected)
-      assert.deepEqual(f.targets.at(-1), [operation, clean ? 'old-directory' : 'ordinary'])
+      if (operation !== 'import') assert.deepEqual(f.targets.at(-1), [operation, clean ? 'old-directory' : 'ordinary'])
       assert.equal(f.setting['sync.webdav.directory'], clean ? 'old-directory' : 'ordinary')
     }
   }
@@ -320,11 +323,12 @@ test('manual actions use one successful probe and one save on a dirty draft, or 
 
 test('a failed connection test or save stops every dirty manual action and keeps the original input and saved config', async () => {
   for (const failSave of [false, true]) {
-    for (const operation of ['sync', 'upload', 'download']) {
+    for (const operation of ['sync', 'upload', 'download', 'import']) {
       const f = configurationFixture({ failSave })
       const input = { ...f.form }
       if (!failSave) f.replies.push({ success: false, error: 'auth' })
-      await f.run(operation)
+      if (operation === 'import') await f.importSources()
+      else await f.run(operation)
       const expected = [
         ...(['upload', 'download'].includes(operation) ? [['confirm']] : []),
         ['action', 'test'],
@@ -350,12 +354,12 @@ test('cancelling upload or download skips the connection test and setting save',
   }
 })
 
-test('failed directory probe then manual sync cannot save the draft or redirect the scheduled sync', async () => {
+test('failed directory probe then source import cannot save the draft or redirect the scheduled sync', async () => {
   const f = configurationFixture({ autoSync: true })
   try {
     f.replies.push({ success: false, error: 'auth' }, { success: false, error: 'auth' })
     assert.equal(await f.saveConnection(), false)
-    await f.run('sync')
+    await f.importSources()
     assert.deepEqual(f.calls.map(call => call.slice(0, 2)), [['action', 'test'], ['action', 'test']])
     assert.deepEqual(f.setting, f.old)
     assert.deepEqual(f.scheduler.delays(), [10_000])
