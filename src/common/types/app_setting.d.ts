@@ -754,6 +754,11 @@ declare global {
       /** 自动同步间隔，单位为分钟 */
       'sync.webdav.interval': number
       'sync.webdav.playlists': boolean
+      'sync.webdav.playlistsWithMobile': boolean
+      'sync.webdav.userApis': boolean
+      'sync.webdav.userApisWithMobile': boolean
+      'sync.webdav.cookies': boolean
+      'sync.webdav.cookiesWithMobile': boolean
       'sync.webdav.downloadHistory': boolean
       'sync.webdav.downloadTasks': boolean
       'sync.webdav.settings': boolean

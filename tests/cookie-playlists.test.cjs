@@ -23,7 +23,7 @@ function load(file, imports) {
   const module = { exports: {} }
   const execute = vm.runInThisContext('(function(require, module, exports, console) {' + code + '\n})', { filename })
   execute(name => {
-    if (name === '@common/utils/errorMessage' || name === '@common/loadErrorNotice' || name === '@common/cookieLogin' || name === '@common/qqWebCookie' || name === '@common/qqWebProtocol') return require('./helpers/load-typescript.cjs')()('src/common/' + name.slice(8) + '.ts')
+    if (name === '@common/utils/errorMessage' || name === '@common/loadErrorNotice' || name === '@common/cookieLogin' || name === '@common/qqWebCookie' || name === '@common/qqWebProtocol' || name === '@common/webdavCookie') return require('./helpers/load-typescript.cjs')()('src/common/' + name.slice(8) + '.ts')
     assert(Object.hasOwn(imports, name), 'Unexpected dependency: ' + name)
     return imports[name]
   }, module, module.exports, { warn() {} })

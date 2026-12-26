@@ -2,6 +2,7 @@ import { reactive, ref, watch } from '@common/utils/vueTools'
 import { COOKIE_SOURCES, hasCookie, isCookieValid, type CookieSource } from '@renderer/utils/cookieManager'
 import { updateSetting, appSetting } from '@renderer/store/setting'
 import { checkCookiePlaylists, type CookiePlaylistCheck } from '@renderer/utils/cookieSync'
+import { clearWebDAVCookie } from '@renderer/utils/ipc'
 import type { QQLoginSnapshot, QQLoginState } from '@common/qqWebCookie'
 
 // QQ is verified by the main process. Other platforms also expose the upstream API check.
@@ -72,7 +73,10 @@ watch(() => COOKIE_SOURCES.filter(source => source !== 'tx').map(getCookie), ref
 export const countValidLogin = () => COOKIE_SOURCES.filter(source => loginStatus[source] == 'valid').length
 
 export const clearCookie = async(source: CookieSource) => {
-  await updateSetting({ [COOKIE_SETTING_KEYS[source]]: '' })
+  if (source === 'tx' || source === 'wy' || source === 'kg') {
+    if (!await clearWebDAVCookie(source)) return
+  }
+  else await updateSetting({ [COOKIE_SETTING_KEYS[source]]: '' })
   refreshLoginStatus()
 }
 

@@ -80,20 +80,27 @@ add('winMain_', 'remove_user_api download_list_remove', strings)
 add('winMain_', 'download_list_update save_sound_effect_eq_preset save_sound_effect_convolution_preset', objects)
 add('winMain_', 'import_user_api', v => typeof v === 'string' && v.length <= 2 * 1024 * 1024)
 add('winMain_', 'cookie_login cookie_login_embedded cookie_login_embedded_cancel', oneOf('wy', 'tx', 'kg', 'kw', 'mg'))
-add('winMain_', 'webdav_read_source_backup qq_login_status', empty)
+add('winMain_', 'qq_login_status', empty)
+add('winMain_', 'webdav_clear_cookie', oneOf('wy', 'tx', 'kg'))
 checks.set('winMain_qq_login_auth_failed', shape({ version: v => Number.isSafeInteger(v) && (v as number) >= 0, cookieTag: v => typeof v === 'string' && /^[a-f0-9]{64}$/.test(v) }))
-const webdavSections = oneOf('playlists', 'downloadHistory', 'downloadTasks', 'settings', 'dislike')
+const webdavSections = oneOf('playlists', 'downloadHistory', 'downloadTasks', 'settings', 'dislike', 'userApis', 'cookies')
 const webdavSectionMap = (check: Check): Check => v => obj(v) && Object.entries(v).every(([key, value]) => webdavSections(key) && check(value))
 const webdavDigest: Check = v => typeof v === 'string' && /^[a-f0-9]{64}$/.test(v)
 const webdavVersion = shape({ local: webdavDigest, remote: webdavDigest, remoteMissing: bool, target: optional(webdavDigest), base: optional(webdavDigest) })
 const webdavDirection = oneOf('local', 'remote')
 const playlistChoices: Check = v => obj(v) && Object.entries(v).length > 0 &&
   Object.entries(v).every(([id, side]) => webdavDigest(id) && webdavDirection(side))
+const cookiePlatform = oneOf('tx', 'wy', 'kg')
+const cookieChoices: Check = v => obj(v) && Object.keys(v).length > 0 && Object.entries(v).every(([key, side]) => cookiePlatform(key) && webdavDirection(side))
+const cookieConflicts: Check = v => Array.isArray(v) && v.length <= 3 && new Set(v.map(row => row?.platform)).size === v.length && v.every(shape({
+  platform: cookiePlatform, local: str, remote: str, localHash: webdavDigest, remoteHash: webdavDigest, remoteMissing: bool, localMissing: optional(bool),
+}))
 const webdavResolution: Check = v => shape({
   selection: webdavSectionMap(webdavDirection),
-  expected: shape({ identity: webdavDigest, items: webdavSectionMap(webdavVersion), coupledDownloads: optional(bool) }),
+  expected: shape({ identity: webdavDigest, items: webdavSectionMap(webdavVersion), coupledDownloads: optional(bool), cookieConflicts: optional(cookieConflicts) }),
   playlistChoices: optional(playlistChoices),
-})(v) && (v.playlistChoices === undefined || (v.selection.playlists === undefined && !!v.expected.items.playlists))
+  cookieChoices: optional(cookieChoices),
+})(v) && (v.playlistChoices === undefined || (v.selection.playlists === undefined && !!v.expected.items.playlists)) && (v.cookieChoices === undefined || (v.selection.cookies === undefined && !!v.expected.items.cookies && !!v.expected.cookieConflicts))
 const webdavTestConfig: Check = v => shape({ url: str, username: str, password: str, directory: str, playlistsDirectory: str })(v) &&
   Object.keys(v).length === 5
 add('winMain_', 'webdav_action', v => oneOf('test', 'upload', 'download', 'sync', 'inspect')(v) ||

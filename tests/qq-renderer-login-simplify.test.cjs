@@ -122,3 +122,66 @@ test('QQ login during home cache initialization only loads once after cache init
   await mounted
   assert.deepEqual(f.calls, [['tx'], ['wy']])
 })
+
+
+test('upstream account status reuses checks and ignores outdated login results without duplicate QQ validation', async () => {
+  const fs = require('node:fs')
+  const vm = require('node:vm')
+  const ts = require('typescript')
+  const vue = require('vue')
+
+  const cookie = { 'cookie.tx': 'qq-key', 'cookie.wy': 'wy-key-A', 'cookie.kg': '' }
+  const appSetting = vue.reactive(cookie)
+  let calls = []
+  const source = fs.readFileSync('src/renderer/store/loginStatus.ts','utf8')
+  const sourceOut = ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022},reportDiagnostics:true})
+  assert.equal(sourceOut.diagnostics.length,0)
+  const imports = {
+    '@common/utils/vueTools': vue,
+    '@renderer/utils/cookieManager': {COOKIE_SOURCES:['tx','wy','kg'],hasCookie:id=>!!appSetting['cookie.'+id],isCookieValid:id=>!!appSetting['cookie.'+id]},
+    '@renderer/store/setting':{appSetting,updateSetting: async data=>Object.assign(appSetting,data)},
+    '@renderer/utils/cookieSync':{checkCookiePlaylists(id){let resolve;const promise=new Promise(r=>{resolve=r});calls.push({id,cookie:appSetting['cookie.'+id],resolve});return promise}},
+    '@renderer/utils/ipc':{clearWebDAVCookie:async id=>{appSetting['cookie.'+id]='';return true}},
+  }
+  const module={exports:{}}
+  vm.runInNewContext(sourceOut.outputText,{exports:module.exports,require:id=>imports[id],Map})
+  const m=module.exports
+  m.applyQQLoginSnapshot({state:'valid',sequence:4,version:2})
+  m.refreshLoginStatus()
+  await m.checkAccount('tx',true)
+  assert.equal(calls.length,0)
+  assert.equal(m.loginStatus.tx,'valid')
+  assert.equal(m.accountStatus.tx.status,'none')
+  const a=m.checkAccount('wy'),same=m.checkAccount('wy',true)
+  assert.equal(calls.length,1)
+  appSetting['cookie.wy']='wy-key-B'
+  const b=m.checkAccount('wy')
+  assert.equal(calls.length,2)
+  calls[1].resolve({status:'success'})
+  await b
+  assert.equal(m.accountStatus.wy.status,'valid')
+  calls[0].resolve({status:'login_expired'})
+  await Promise.all([a,same])
+  assert.equal(m.accountStatus.wy.status,'valid')
+  await m.checkAccount('wy')
+  assert.equal(calls.length,2)
+  m.recordAccountCheck('wy','wy-key-B','login_expired')
+  assert.equal(m.accountStatus.wy.status,'expired')
+  const late=m.checkAccount('wy',true)
+  await m.clearCookie('wy')
+  calls[2].resolve({status:'success'})
+  await late
+  assert.equal(m.accountStatus.wy.status,'none')
+  m.recordAccountCheck('wy','wy-key-B','success')
+  assert.equal(m.accountStatus.wy.status,'none')
+  appSetting['cookie.wy']='wy-key-C'
+  const failed=m.checkAccount('wy')
+  calls[3].resolve({status:'failed'})
+  await failed
+  assert.equal(m.accountStatus.wy.status,'error')
+  const retry=m.checkAccount('wy')
+  calls[4].resolve({status:'success'})
+  await retry
+  assert.equal(m.accountStatus.wy.status,'valid')
+
+})

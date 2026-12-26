@@ -131,6 +131,7 @@ const modules = {
     request_user_api_cancel: 'request_user_api_cancel',
     get_user_api_status: 'get_user_api_status',
     user_api_status: 'user_api_status',
+    user_api_list_synced: 'user_api_list_synced',
     user_api_show_update_alert: 'user_api_show_update_alert',
     user_api_set_allow_update_alert: 'user_api_set_allow_update_alert',
 
@@ -157,7 +158,7 @@ const modules = {
     webdav_action: 'webdav_action',
     webdav_ignored_settings: 'webdav_ignored_settings',
     webdav_last_result: 'webdav_last_result',
-    webdav_read_source_backup: 'webdav_read_source_backup',
+    webdav_clear_cookie: 'webdav_clear_cookie',
     sync_get_server_devices: 'sync_get_server_devices',
     sync_remove_server_device: 'sync_remove_server_device',
 

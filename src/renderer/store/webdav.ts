@@ -21,18 +21,27 @@ export const buildWebDAVResolution = (
   preview: LX.WebDAV.Result | undefined,
   choices: LX.WebDAV.Resolution['selection'],
   playlistChoices: Partial<Record<string, LX.WebDAV.ConflictSide>>,
+  cookieChoices: LX.WebDAV.Resolution['cookieChoices'] = {},
 ): LX.WebDAV.Resolution | undefined => {
   const expected = preview?.conflictSnapshot
   if (!expected) return
   const selection = { ...choices }
   const conflicts = expected.items.playlists && preview.playlistConflicts
+  const resolution: LX.WebDAV.Resolution = { expected, selection }
   if (conflicts?.length) {
     delete selection.playlists
     if (conflicts.every(({ id }) => playlistChoices[id] === 'local' || playlistChoices[id] === 'remote')) {
-      return { expected, selection, playlistChoices: Object.fromEntries(conflicts.map(({ id }) => [id, playlistChoices[id]!])) }
+      resolution.playlistChoices = Object.fromEntries(conflicts.map(({ id }) => [id, playlistChoices[id]!]))
     }
   }
-  if (Object.keys(selection).length) return { expected, selection }
+  delete selection.cookies
+  const selectedCookies: LX.WebDAV.Resolution['cookieChoices'] = {}
+  for (const row of preview?.cookieConflicts ?? []) {
+    const side = cookieChoices?.[row.platform]
+    if (side && !(side === 'local' ? row.localMissing : row.remoteMissing)) selectedCookies[row.platform] = side
+  }
+  if (Object.keys(selectedCookies).length) resolution.cookieChoices = selectedCookies
+  if (Object.keys(selection).length || resolution.playlistChoices || resolution.cookieChoices) return resolution
 }
 
 const updatePending = (result: LX.WebDAV.Result) => {
@@ -43,9 +52,9 @@ const updatePending = (result: LX.WebDAV.Result) => {
   }
 }
 
-export const initWebDAVStatus = async() => {
+export const initWebDAVStatus = async(force = false) => {
   const result = await getWebDAVLastResult()
-  if (!result || webdav.busy || webdav.result) return
+  if (!result || webdav.busy || (!force && webdav.result)) return
   webdav.result = result
   updatePending(result)
 }

@@ -64,7 +64,6 @@ const parseWebDAVSourceBackup = (script: string) => {
   return backup.data
 }
 
-export const importWebDAVSourceBackup = async(script: string) => importLxSourceBackup(parseWebDAVSourceBackup(script))
 
 export const importLocalCustomSource = async(filePath: string): Promise<CustomSourceImportResult> => {
   const path = filePath.toLowerCase()

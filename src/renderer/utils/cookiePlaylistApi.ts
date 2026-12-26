@@ -1,3 +1,4 @@
+import { readKugouCredential } from '@common/webdavCookie'
 import { parseQQWebCookie, qqWebRequestCookie } from '@common/qqWebCookie'
 import { buildQQPlaylistBody, hasQQLoginRejection, QQ_WEB_CGI_URL, qqWebHeaders } from '@common/qqWebProtocol'
 import { QQAuthenticationError, withQQReadOnlyRetry } from './qqAccount'
@@ -216,22 +217,10 @@ const KG_WEB_SIGN_SALT = 'NVPh5oo715z5DIWAeQlhMDsWXXQV4hwt'
 interface KugouAuth { userid: string, token: string, mid: string, dfid: string, appid: number }
 
 export const getKugouAuth = (cookie: string): KugouAuth => {
-  const encoded = getCookieValue(cookie, 'KuGoo')
-  if (!encoded) throw new Error('kg cookie: missing KuGoo')
-  let value = encoded
-  try { value = decodeURIComponent(value) } catch {}
-  const account = new URLSearchParams(value.replace(/^"|"$/g, ''))
-  const userid = account.get('KugooID') ?? account.get('KugouID') ?? ''
-  const token = account.get('t') ?? ''
-  if (!userid || !token) throw new Error('kg cookie: incomplete credentials')
-  const appid = Number(account.get('a_id') ?? getCookieValue(cookie, 'a_id') ?? KG_APPID)
-  return {
-    userid,
-    token,
-    mid: getCookieValue(cookie, 'kg_mid') ?? getCookieValue(cookie, 'mid') ?? '-',
-    dfid: getCookieValue(cookie, 'kg_dfid') ?? getCookieValue(cookie, 'dfid') ?? '-',
-    appid: KG_WEB_APPIDS.has(appid) ? appid : KG_APPID,
-  }
+  const auth = readKugouCredential(cookie)
+  if (!auth) throw new Error('kg cookie: incomplete credentials')
+  const { userid, token, mid, dfid, appid } = auth
+  return { userid, token, mid, dfid, appid }
 }
 
 export const requestKugou = async(path: string, router: string, data: Record<string, any>, auth: KugouAuth, extra: Record<string, string | number> = {}) => {

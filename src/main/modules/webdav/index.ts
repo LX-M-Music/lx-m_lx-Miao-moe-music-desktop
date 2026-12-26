@@ -42,19 +42,27 @@ const saveLastResult = async(status: LX.WebDAV.Result) => {
     await storage.update(({ lastResult: _old, ...data }) => data)
   }
 }
-export const getWebDAVLastResult = (): LX.WebDAV.Result | null => {
-  const result = lastResult()
-  if (!result) return null
+export const getWebDAVLastResult = async(): Promise<LX.WebDAV.Result | null> => {
+  let result = lastResult()
   try {
     const settings = global.lx.appSetting
     const { identity, targets } = syncTargets(settings)
     const pending = getStore('webdav').get<Pending>('pending') ?? {}
     const items: LX.WebDAV.ConflictSnapshot['items'] = {}
-    for (const section of selectedSections(settings)) {
+    for (const section of selectedItems(settings)) {
       const item = pending[targets[section]]?.[section]
       if (item) items[section] = item
     }
-    return { ...result, conflictSnapshot: { identity, items } }
+    let cookieConflicts: LX.WebDAV.CookieConflict[] | undefined
+    if (settings['sync.webdav.cookies']) {
+      const { getCookieConflicts } = await import('./mobileCookies')
+      cookieConflicts = getCookieConflicts(targets.cookies)
+      if (cookieConflicts.length) {
+        items.cookies = cookieConflictVersion(cookieConflicts, hash([targets.cookies, settings['sync.webdav.password']]))
+        result ??= { operation: 'sync', success: false, error: 'conflict', time: Date.now(), uploaded: [], downloaded: [] }
+      } else delete items.cookies
+    }
+    return result ? { ...result, conflictSnapshot: { identity, items, ...(cookieConflicts?.length ? { cookieConflicts } : {}) } } : null
   } catch { return result }
 }
 
@@ -102,14 +110,6 @@ const connection = (settings: LX.AppSetting, directory: string): LX.WebDAV.Confi
   directory,
 })
 
-export const readWebDAVSourceBackup = async(): Promise<string> => {
-  const settings = global.lx.appSetting
-  const client = createClient(connection(settings, settings['sync.webdav.playlistsDirectory']), 'user_apis.json')
-  const { content } = await client.read()
-  if (content == null) throw new WebDAVError('missing_remote')
-  return content
-}
-
 type Pending = Record<string, LX.WebDAV.ConflictSnapshot['items']>
 const targetIdentity = (config: LX.WebDAV.Config, fileName?: string) => {
   try {
@@ -120,13 +120,26 @@ const targetIdentity = (config: LX.WebDAV.Config, fileName?: string) => {
     return 'invalid:' + hash([config.url, config.username, config.directory, fileName])
   }
 }
+const sharedSections = ['userApis', 'cookies'] as const
+const selectedItems = (settings: LX.AppSetting): LX.WebDAV.Item[] => [...selectedSections(settings), ...sharedSections.filter(section => settings[`sync.webdav.${section}`])]
+const sharedFiles = { playlists: 'playlists.json', userApis: 'user_apis.json', cookies: 'cookies.json' } as const
+const independentFiles = { playlists: 'lxm_playlists.json', userApis: 'lxm_user_apis.json', cookies: 'lxm_cookies.json' } as const
+const sharedTarget = (settings: LX.AppSetting, section: keyof typeof sharedFiles) => {
+  // Older installations already synced playlists with mobile.
+  const withMobile = section === 'playlists' ? settings['sync.webdav.playlistsWithMobile'] !== false : settings[`sync.webdav.${section}WithMobile`] === true
+  return { config: connection(settings, settings[withMobile ? 'sync.webdav.playlistsDirectory' : 'sync.webdav.directory']), file: (withMobile ? sharedFiles : independentFiles)[section] }
+}
 const syncTargets = (settings: LX.AppSetting) => {
   const primary = connection(settings, settings['sync.webdav.directory'])
-  const mobile = connection(settings, settings['sync.webdav.playlistsDirectory'])
+  const playlistTarget = sharedTarget(settings, 'playlists')
+  const mobile = playlistTarget.config
   const primaryIdentity = targetIdentity(primary)
-  const mobileIdentity = targetIdentity(mobile, 'playlists.json')
-  const targets = Object.fromEntries(selectedSections(settings).map(section => [section, hash(section === 'playlists' ? mobileIdentity : primaryIdentity)])) as Record<LX.WebDAV.Section, string>
-  return { primary, mobile, primaryIdentity, mobileIdentity, targets, identity: hash([primaryIdentity, mobileIdentity]) }
+  const mobileIdentity = targetIdentity(mobile, playlistTarget.file)
+  const targets = Object.fromEntries(selectedItems(settings).map(section => {
+    const target = section === 'userApis' || section === 'cookies' ? sharedTarget(settings, section) : undefined
+    return [section, hash(target ? targetIdentity(target.config, target.file) : section === 'playlists' ? mobileIdentity : primaryIdentity)]
+  })) as Record<LX.WebDAV.Item, string>
+  return { primary, mobile, playlistFile: playlistTarget.file, primaryIdentity, mobileIdentity, targets, identity: hash([primaryIdentity, mobileIdentity]) }
 }
 
 const ignoreConfig = () => getStore('webdav').get<{ keys: string[], scope?: string }>('ignoredSettings') ?? { keys: [] }
@@ -233,7 +246,7 @@ const conflictDetail = (section: LX.WebDAV.Section, local: LX.WebDAV.Data, remot
   return { local: list(local), remote: list(remote) }
 }
 
-const recordError = (result: LX.WebDAV.Result, error: unknown, sections?: LX.WebDAV.Section[]) => {
+const recordError = (result: LX.WebDAV.Result, error: unknown, sections?: LX.WebDAV.Item[]) => {
   const known = error instanceof WebDAVError
   const { code } = known ? { code: error.code } : getErrorInfo(error)
   const errorCode = known || ['local_changed', 'downloads_running', 'invalid_data'].includes(code) ? code as LX.WebDAV.ErrorCode : 'local_error'
@@ -248,10 +261,93 @@ const recordError = (result: LX.WebDAV.Result, error: unknown, sections?: LX.Web
   } else result.diagnostic = errorForTransport(error).message
 }
 
+const cookieConflictVersion = (rows: LX.WebDAV.CookieConflict[], fence: string): LX.WebDAV.ConflictVersion => ({
+  local: hash(rows.map(row => [row.platform, row.localHash])),
+  remote: hash(rows.map(row => [row.platform, row.remoteHash])),
+  remoteMissing: false,
+  target: fence,
+})
+const syncAdditionalItems = async(settings: LX.AppSetting, result: LX.WebDAV.Result, operation: LX.WebDAV.Operation,
+  resolution: LX.WebDAV.Resolution | undefined, identity: string, targets: Record<LX.WebDAV.Item, string>) => {
+  const sections = sharedSections.filter(section => settings[`sync.webdav.${section}`])
+  if (!sections.length) return
+  const storage = getStore('webdav')
+  const items = result.conflictSnapshot?.items ?? {}
+  for (const section of sections) {
+    const target = targets[section]
+    const { config, file } = sharedTarget(settings, section)
+    const fence = hash([target, config.password])
+    const isCurrent = () => {
+      const current = global.lx.appSetting
+      if (!current['sync.webdav.enable'] || !current[`sync.webdav.${section}`]) return false
+      const next = sharedTarget(current, section)
+      return fence === hash([hash(targetIdentity(next.config, next.file)), next.config.password])
+    }
+    const pending = storage.get<Pending>('pending')?.[target]?.[section]
+    if (pending) items[section] = pending
+    const side = resolution?.selection[section]
+    try {
+      if (operation === 'resolve' && !side && !(section === 'cookies' && Object.keys(resolution?.cookieChoices ?? {}).length)) {
+        if (section === 'cookies') {
+          const { getCookieConflicts } = await import('./mobileCookies')
+          const remaining = getCookieConflicts(target)
+          result.cookieConflicts = remaining
+          if (remaining.length) items.cookies = cookieConflictVersion(remaining, fence)
+        }
+        continue
+      }
+      const expected = resolution?.expected.items[section]
+      if (!isCurrent() || (operation === 'resolve' && expected?.target !== fence)) throw new WebDAVError('local_changed')
+      const client = createClient(config, file)
+      let conflict: LX.WebDAV.ConflictVersion | undefined
+      if (section === 'userApis') {
+        const { syncMobileSources } = await import('./mobileSources')
+        const outcome = await syncMobileSources({client, target, confirmTarget: fence, operation, isCurrent,
+          resolution: side && expected ? {side, expected} : undefined})
+        if (outcome.uploaded) result.uploaded.push(section)
+        if (outcome.downloaded) result.downloaded.push(section)
+        if (outcome.conflict) {
+          conflict = { ...outcome.conflict, target: fence }
+          ;(result.conflictDetails ??= {})[section] = outcome.details ?? {local: [], remote: []}
+        }
+      } else {
+        const { syncCookieFile, getCookieConflicts } = await import('./mobileCookies')
+        const outcome = await syncCookieFile({client, target, mode: operation, isCurrent,
+          choices: resolution?.cookieChoices, expected: resolution?.expected.cookieConflicts})
+        if (outcome.uploaded) result.uploaded.push(section)
+        if (outcome.downloaded) result.downloaded.push(section)
+        const conflicts = getCookieConflicts(target)
+        result.cookieConflicts = conflicts
+        if (conflicts.length) conflict = cookieConflictVersion(conflicts, fence)
+        if (outcome.failed) recordError(result, new WebDAVError(outcome.error ?? 'network'), [section])
+        if (outcome.skipped?.length) {
+          result.cookieSkipped = outcome.skipped
+          recordError(result, new WebDAVError('cookie_direction', [section]), [section])
+        }
+      }
+      if (!isCurrent()) throw new WebDAVError('local_changed')
+      if (conflict) {
+        items[section] = conflict
+        if (operation !== 'inspect' && !result.error) recordError(result, new WebDAVError('conflict', [section]))
+      } else delete items[section]
+      if (hash(pending) !== hash(conflict)) await storage.update(data => {
+        const next = (data.pending ?? {}) as Pending
+        if (conflict) (next[target] ??= {})[section] = conflict
+        else if (next[target]) delete next[target][section]
+        return { ...data, pending: next }
+      })
+    } catch (error) {
+      recordError(result, error, [section])
+    }
+  }
+  result.conflictSnapshot = { ...result.conflictSnapshot, identity, items, ...(result.cookieConflicts?.length ? { cookieConflicts: result.cookieConflicts } : {}) }
+}
+
 export const runWebDAV = async(operation: LX.WebDAV.Operation, resolution?: LX.WebDAV.Resolution, skipDownloadRestore = false, testConfig?: LX.WebDAV.ConnectionConfig): Promise<LX.WebDAV.Result> => {
   const result: LX.WebDAV.Result = { success: false, operation, time: Date.now(), uploaded: [], downloaded: [] }
   if (state.busy) return { ...result, error: 'busy' }
   state.busy = true
+  let additionalRun: (() => Promise<void>) | undefined
   try {
     const settings = { ...global.lx.appSetting }
     if (!['test', 'sync', 'upload', 'download', 'inspect', 'resolve'].includes(operation) || (operation === 'resolve' && !resolution) || (testConfig && operation !== 'test')) throw new WebDAVError('invalid_config')
@@ -263,32 +359,41 @@ export const runWebDAV = async(operation: LX.WebDAV.Operation, resolution?: LX.W
       settings['sync.webdav.directory'] = testConfig.directory
       settings['sync.webdav.playlistsDirectory'] = testConfig.playlistsDirectory
     }
-    const { primary, mobile, primaryIdentity, mobileIdentity, targets, identity } = syncTargets(settings)
+    const { primary, mobile, playlistFile, primaryIdentity, mobileIdentity, targets, identity } = syncTargets(settings)
+    if (operation !== 'test' && sharedSections.some(section => settings[`sync.webdav.${section}`]))
+      additionalRun = () => syncAdditionalItems(settings, result, operation, resolution, identity, targets)
     if (operation === 'test') {
-      const testPrimary = selectedSections(settings).some(section => section !== 'playlists') || !settings['sync.webdav.playlists']
-      const client = testPrimary ? createClient(primary) : undefined
-      const mobileClient = settings['sync.webdav.playlists'] ? createClient(mobile, 'playlists.json') : undefined
-      await client?.test()
-      if (mobileClient && mobileClient.directory !== client?.directory) await mobileClient.test()
+      const clients = selectedItems(settings).map(section => {
+        if (section === 'playlists' || section === 'userApis' || section === 'cookies') {
+          const target = sharedTarget(settings, section)
+          return createClient(target.config, target.file)
+        }
+        return createClient(primary)
+      })
+      if (!clients.length) clients.push(createClient(primary))
+      const tested = new Set<string>()
+      for (const client of clients) {
+        if (tested.has(client.directory)) continue
+        await client.test()
+        tested.add(client.directory)
+      }
       const sections = selectedSections(settings)
       const primarySections = sections.filter(section => section !== 'playlists')
-      if (mobileClient) {
-        let remote = await mobileClient.read()
-        if (remote.content == null) remote = await createClient(mobile, 'lists.json').read()
+      if (sections.includes('playlists')) {
+        const remote = await createClient(mobile, playlistFile).read()
         if (remote.content != null) parseMobilePlaylists(remote.content)
       }
-      if (client && primarySections.length) {
-        const remote = await client.read()
+      if (primarySections.length) {
+        const remote = await createClient(primary).read()
         if (remote.content != null) validateData(parseSnapshot(remote.content).data, primarySections)
       }
-    } else {
+    } else if (selectedSections(settings).length) {
       let primaryClient: ReturnType<typeof createClient> | undefined
       let playlistClient: ReturnType<typeof createClient> | undefined
       const client = () => primaryClient ??= createClient(primary)
-      const mobileClient = () => playlistClient ??= createClient(mobile, 'playlists.json')
+      const mobileClient = () => playlistClient ??= createClient(mobile, playlistFile)
       let sections = selectedSections(settings)
       const configuredSections = sections
-      if (!sections.length) throw new WebDAVError('empty_selection')
       let primarySections = sections.filter(section => section !== 'playlists')
       let syncPlaylists = sections.includes('playlists')
       const manual = operation === 'upload' || operation === 'download'
@@ -305,7 +410,7 @@ export const runWebDAV = async(operation: LX.WebDAV.Operation, resolution?: LX.W
       const baselines = storage.get<Record<string, Baseline>>('baselineTargets') ?? {}
       const pending = storage.get<Pending>('pending') ?? {}
       const previous: Baseline = Object.fromEntries(sections.map(section => [
-        section, baselines[targets[section]]?.[section] ?? legacy[section],
+        section, baselines[targets[section]]?.[section] ?? (section !== 'playlists' || playlistFile === 'playlists.json' ? legacy[section] : undefined),
       ]))
       const changedScope = ignoreScope !== previous.settings?.scope
       const next = { ...previous }
@@ -351,15 +456,12 @@ export const runWebDAV = async(operation: LX.WebDAV.Operation, resolution?: LX.W
         }
       }
       const localHashes = Object.fromEntries(sections.map(section => [section, hash(local[section])]))
-      const allowLegacy = !previous.playlists && (!playlistWrite || (!playlistWrite.confirmed && playlistWrite.beforeRemoteMissing && !playlistWrite.retry))
       let mobileFile: RemoteFile | undefined
       let mobileParsed: ReturnType<typeof parseMobilePlaylists> | undefined
       if (syncPlaylists) {
         try {
           mobileFile = await mobileClient().read(verifyFresh || playlistWrite ? undefined : mobileCached?.remoteFile)
-          const source = mobileFile.content == null && allowLegacy
-            ? await createClient(mobile, 'lists.json').read() : mobileFile
-          mobileParsed = mobileFile.unchanged && mobileCached ? mobileCached.parsed : source.content == null ? undefined : parseMobilePlaylists(source.content)
+          mobileParsed = mobileFile.unchanged && mobileCached ? mobileCached.parsed : mobileFile.content == null ? undefined : parseMobilePlaylists(mobileFile.content)
           mobileCached = mobileFile.content != null && mobileParsed ? {
             identity: mobileCacheIdentity, remoteFile: mobileFile, parsed: mobileParsed,
             hash: mobileFile.unchanged && mobileCached ? mobileCached.hash : hash(mobileParsed.playlists),
@@ -376,7 +478,8 @@ export const runWebDAV = async(operation: LX.WebDAV.Operation, resolution?: LX.W
       let normalized: LX.WebDAV.Data = {}
       let validated = new Set<LX.WebDAV.Section>()
       let legacyPlaylists: LX.Sync.List.ListData | undefined
-      const canReadLegacy = syncPlaylists && !mobileParsed && allowLegacy
+      const canReadLegacy = syncPlaylists && !mobileParsed && !previous.playlists && !Object.values(baselines).some(base => base.playlists) &&
+        (!playlistWrite || (!playlistWrite.confirmed && playlistWrite.beforeRemoteMissing && !playlistWrite.retry))
       const readPrimary = primarySections.length > 0 || canReadLegacy
       if (readPrimary) {
         try {
@@ -511,7 +614,7 @@ export const runWebDAV = async(operation: LX.WebDAV.Operation, resolution?: LX.W
         download.length = 0
       }
       if (operation === 'resolve' && resolution) {
-        const chosen = Object.keys(resolution.selection) as LX.WebDAV.Section[]
+        const chosen = Object.keys(resolution.selection).filter(section => section !== 'userApis' && section !== 'cookies') as LX.WebDAV.Section[]
         if (resolution.playlistChoices && !chosen.includes('playlists')) chosen.push('playlists')
         const matches = (section: LX.WebDAV.Section, direction?: 'local' | 'remote') => {
           if (!sections.includes(section)) return false
@@ -564,7 +667,7 @@ export const runWebDAV = async(operation: LX.WebDAV.Operation, resolution?: LX.W
       const checkPlaylistTarget = () => {
         const current = global.lx.appSetting
         if (!current['sync.webdav.enable'] || !current['sync.webdav.playlists'] ||
-            hash([hash(resolveConfig(connection(current, current['sync.webdav.playlistsDirectory']), 'playlists.json').identity), current['sync.webdav.password']]) !== playlistConfirmTarget) throw new WebDAVError('local_changed')
+            hash([hash(targetIdentity(sharedTarget(current, 'playlists').config, sharedTarget(current, 'playlists').file)), current['sync.webdav.password']]) !== playlistConfirmTarget) throw new WebDAVError('local_changed')
       }
       const checkGroupTarget = (group: LX.WebDAV.Section[]) => { group.length === 1 && group[0] === 'playlists' ? checkPlaylistTarget() : checkTarget() }
       const checkSettings = () => {
@@ -754,8 +857,6 @@ export const runWebDAV = async(operation: LX.WebDAV.Operation, resolution?: LX.W
       }
       publishConflicts()
       if (conflicts.size && !result.error && operation !== 'inspect') recordError(result, new WebDAVError('conflict', Array.from(conflicts)))
-      result.uploaded.sort((a, b) => sections.indexOf(a) - sections.indexOf(b))
-      result.downloaded.sort((a, b) => sections.indexOf(a) - sections.indexOf(b))
 
       function refreshConflict(section: LX.WebDAV.Section) {
         remoteHashes[section] = hash(remoteData[section])
@@ -768,16 +869,23 @@ export const runWebDAV = async(operation: LX.WebDAV.Operation, resolution?: LX.W
           setPending(section)
         }
       }
-    }
-    result.success = !result.error
+      const order = selectedItems(settings)
+      result.uploaded.sort((a, b) => order.indexOf(a) - order.indexOf(b))
+      result.downloaded.sort((a, b) => order.indexOf(a) - order.indexOf(b))
+    } else if (!additionalRun) throw new WebDAVError('empty_selection')
   } catch (error) {
     recordError(result, error)
   }
+  // Dedicated files run independently of the ordinary snapshot/database.
+  if (additionalRun) {
+    try { await additionalRun() } catch (error) { recordError(result, error) }
+  }
+  result.success = !result.error
   result.time = Date.now()
   try {
     result.lastSuccess = result.success && operation !== 'test' && operation !== 'inspect' ? result.time : lastResult()?.lastSuccess
     if (operation !== 'inspect') {
-      const { conflictDetails: _details, conflictSnapshot: _snapshot, diff: _diff, playlistConflicts: _playlistConflicts, playlistMergeSummary: _summary, settingConflicts: _settings, ...status } = result
+      const { conflictDetails: _details, conflictSnapshot: _snapshot, diff: _diff, playlistConflicts: _playlistConflicts, playlistMergeSummary: _summary, settingConflicts: _settings, cookieConflicts: _cookies, ...status } = result
       await saveLastResult(status)
     }
   } catch { /* Still returned to the caller. */ } finally { state.busy = false }

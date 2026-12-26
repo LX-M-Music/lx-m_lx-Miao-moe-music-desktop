@@ -24,7 +24,6 @@ export const runWebDAV = async(operation: LX.WebDAV.Operation, resolution?: LX.W
 export const getWebDAVLastResult = async() => rendererInvoke<LX.WebDAV.Result | null>(WIN_MAIN_RENDERER_EVENT_NAME.webdav_last_result)
 export const webdavIgnoredSettings = async(change?: { key: string, ignored: boolean }) =>
   rendererInvoke<typeof change, LX.WebDAV.IgnoreState>(WIN_MAIN_RENDERER_EVENT_NAME.webdav_ignored_settings, change)
-export const readWebDAVSourceBackup = async() => rendererInvoke<string>(WIN_MAIN_RENDERER_EVENT_NAME.webdav_read_source_backup)
 
 export const getSetting = async() => {
   return rendererInvoke<LX.AppSetting>(CMMON_EVENT_NAME.get_app_setting)
@@ -38,6 +37,8 @@ export const onSettingChanged = (listener: LX.IpcRendererEventListenerParams<Par
     rendererOff(WIN_MAIN_RENDERER_EVENT_NAME.on_config_change, listener)
   }
 }
+
+export const clearWebDAVCookie = async(platform: LX.WebDAV.CookiePlatform) => rendererInvoke<LX.WebDAV.CookiePlatform, boolean>(WIN_MAIN_RENDERER_EVENT_NAME.webdav_clear_cookie, platform)
 
 export const getQQLoginContext = async() => rendererInvoke<QQLoginContext>(WIN_MAIN_RENDERER_EVENT_NAME.qq_login_status)
 export const reportQQAuthFailure = async(context: Pick<QQLoginContext, 'version' | 'cookieTag'>) =>
@@ -188,6 +189,10 @@ export const onUserApiStatus = (listener: LX.IpcRendererEventListenerParams<LX.U
   return () => {
     rendererOff(WIN_MAIN_RENDERER_EVENT_NAME.user_api_status, listener)
   }
+}
+export const onUserApiListSynced = (listener: LX.IpcRendererEventListenerParams<LX.UserApi.SyncedUserApis>): RemoveListener => {
+  rendererOn(WIN_MAIN_RENDERER_EVENT_NAME.user_api_list_synced, listener)
+  return () => rendererOff(WIN_MAIN_RENDERER_EVENT_NAME.user_api_list_synced, listener)
 }
 export const getUserApiList = async() => {
   return rendererInvoke<LX.UserApi.UserApiInfo[]>(WIN_MAIN_RENDERER_EVENT_NAME.get_user_api_list)

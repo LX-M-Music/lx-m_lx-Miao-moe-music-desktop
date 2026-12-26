@@ -62,22 +62,29 @@ const comm = (credential: QQCredential) => ({
   tmeLoginType: (credential.loginSource === 'web' ? credential.tmeLoginType : undefined) ?? (credential.platform === 'wechat' ? 1 : 2),
 })
 
-export const verifyQQWebIdentity = async(cookie: string): Promise<QQIdentityResult> => {
+export interface QQIdentityProof { result: QQIdentityResult, accountId?: string }
+export const verifyQQWebIdentityProof = async(cookie: string): Promise<QQIdentityProof> => {
   const credential = parseQQWebCookie(cookie)
-  if (!credential.complete) return 'invalid'
-  if (credential.identityUncertain) return 'unknown'
+  if (!credential.complete) return { result: 'invalid' }
+  if (credential.identityUncertain) return { result: 'unknown' }
   const req = { module: 'music.UserInfo.userInfoServer', method: 'GetLoginUserInfo', param: {} }
   const { body, statusCode } = await post('verify', credential, cookie, `{"comm":${withNumericId('uin', credential.accountId, comm(credential))},"req_0":${JSON.stringify(req)}}`)
-  if (statusCode === 401) return 'invalid'
-  if (statusCode !== 200) return 'unknown'
+  if (statusCode === 401) return { result: 'invalid' }
+  if (statusCode !== 200) return { result: 'unknown' }
   const result = body?.req_0
-  if (hasQQLoginRejection(body?.code, body?.code === 0 ? result?.code : undefined)) return 'invalid'
-  if (body?.code !== 0 || result?.code !== 0) return 'unknown'
+  if (hasQQLoginRejection(body?.code, body?.code === 0 ? result?.code : undefined)) return { result: 'invalid' }
+  if (body?.code !== 0 || result?.code !== 0) return { result: 'unknown' }
   const info = result.data?.info as Record<string, unknown> | undefined
   const suppliedId = info?.str_musicid ?? info?.uin ?? info?.musicid
   // An unsafe Number has already lost precision; do not equate a rounded ID to the account.
-  if (suppliedId != null) return matchingId(suppliedId, credential.accountId) ? 'valid' : 'mismatch'
-  return typeof info?.nick === 'string' && info.nick.trim() ? 'valid' : 'unknown'
+  if (suppliedId != null) return matchingId(suppliedId, credential.accountId)
+    ? { result: 'valid', accountId: credential.accountId } : { result: 'mismatch' }
+  return { result: typeof info?.nick === 'string' && info.nick.trim() ? 'valid' : 'unknown' }
+}
+
+export const verifyQQWebIdentity = async(cookie: string, requireAccountId = false): Promise<QQIdentityResult> => {
+  const proof = await verifyQQWebIdentityProof(cookie)
+  return requireAccountId && proof.result === 'valid' && !proof.accountId ? 'unknown' : proof.result
 }
 
 export const renewQQWebCookie = async(cookie: string): Promise<QQRenewalResult> => {

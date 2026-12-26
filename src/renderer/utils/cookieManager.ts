@@ -20,6 +20,7 @@
 import { appSetting } from '@renderer/store/setting'
 import { COOKIE_LOGIN_DEFINITIONS, hasLoginState } from '@common/cookieLogin'
 import { parseQQWebCookie } from '@common/qqWebCookie'
+import { readKugouCredential } from '@common/webdavCookie'
 
 /** 音乐平台标识 */
 export type MusicSource = 'wy' | 'tx' | 'kg' | 'kw' | 'mg'
@@ -100,6 +101,7 @@ export const isCookieValid = (source: MusicSource, cookie?: string): boolean => 
   const c = cookie ?? getCookie(source)
   if (!c.trim()) return false
   if (source === 'tx') return parseQQWebCookie(c).complete
+  if (source === 'kg') return !!readKugouCredential(c)
   const definition = COOKIE_LOGIN_DEFINITIONS[source]
   const names = new Set([...definition.cookieGroups.flat(), ...(definition.storageKeys ?? [])])
   return hasLoginState([...names].map(name => ({ name, value: getCookieValue(c, name) ?? '' })), new Map(), definition)

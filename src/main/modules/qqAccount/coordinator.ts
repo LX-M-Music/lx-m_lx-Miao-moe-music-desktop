@@ -1,5 +1,6 @@
 import { parseQQWebCookie, type QQLoginSnapshot, type QQLoginState } from '@common/qqWebCookie'
-import type { QQIdentityResult, QQRenewalResult } from './protocol'
+import type { QQIdentityResult, QQIdentityProof, QQRenewalResult } from './protocol'
+import type { CookieProof } from '@common/webdavCookie'
 
 const hour = 60 * 60_000
 const day = 24 * hour
@@ -8,9 +9,12 @@ const backoff = 30 * 60_000
 
 type Trigger = 'startup' | 'foreground' | 'timer' | 'cookie' | 'auth'
 export interface QQAccountCredential { cookie: string, version: number, pending: boolean }
+interface QQRenewalSyncContext { conflict: boolean, proof?: CookieProof, finish?: () => void, beforePersist?: (before: string, after: string, accountId?: string) => Promise<unknown>, publish: (before: string, after: string, accountId?: string) => Promise<unknown> }
 interface Dependencies {
   read: () => QQAccountCredential
   verify: (cookie: string) => Promise<QQIdentityResult>
+  verifyProof?: (cookie: string) => Promise<QQIdentityProof>
+  prepareRenewal?: (current: QQAccountCredential, isCurrent: () => boolean) => Promise<QQRenewalSyncContext | undefined>
   renew: (cookie: string) => Promise<QQRenewalResult>
   persist: (before: QQAccountCredential, after: string) => Promise<boolean>
   notify: (snapshot: QQLoginSnapshot) => void
@@ -38,7 +42,7 @@ export const createQQAccountCoordinator = (deps: Dependencies) => {
   let retryAt = 0
   let nextRenewalAt = 0
   let flight: { version: number, promise: Promise<boolean> } | undefined
-  let provisional: { before: string, cookie: string } | undefined
+  let provisional: { before: string, cookie: string, context?: QQRenewalSyncContext } | undefined
 
   const setState = (version: number, state: QQLoginState) => {
     if (state === snapshot.state && version === snapshot.version) return
@@ -63,8 +67,8 @@ export const createQQAccountCoordinator = (deps: Dependencies) => {
 
   // Return the same promise to callers joining one credential's verification.
   // eslint-disable-next-line @typescript-eslint/promise-function-async
-  const check = (reason: Trigger, expectedVersion?: number): Promise<boolean> => {
-    const before = deps.read()
+  const check = (reason: Trigger, expectedVersion?: number, verifiedCookie?: string): Promise<boolean> => {
+    let before = deps.read()
     reset(before)
     if (before.pending || (expectedVersion !== undefined && expectedVersion !== before.version)) return Promise.resolve(false)
     if (!before.cookie || !parseQQWebCookie(before.cookie).complete) {
@@ -73,21 +77,44 @@ export const createQQAccountCoordinator = (deps: Dependencies) => {
     }
     if (flight?.version === before.version) return flight.promise
     const now = deps.now()
-    const credential = parseQQWebCookie(before.cookie)
-    const due = credential.canRenew && now >= (nextRenewalAt || getRenewalTime(credential))
+    let credential = parseQQWebCookie(before.cookie)
+    let due = credential.canRenew && now >= (nextRenewalAt || getRenewalTime(credential))
     if (now < retryAt) return Promise.resolve(false)
     if (!due && !provisional && !retryAt && (reason === 'foreground' || reason === 'timer')) return Promise.resolve(false)
     const next = { version: before.version, promise: Promise.resolve(false) }
     flight = next
+    let context: QQRenewalSyncContext | undefined
     next.promise = (async() => {
       const prevState = snapshot.state
       if (prevState !== 'valid') setState(before.version, 'checking')
-      const retryCandidate = provisional?.before === before.cookie ? provisional.cookie : undefined
+      const retry = provisional?.before === before.cookie ? provisional : undefined
+      const retryCandidate = retry?.cookie
+      context = retry?.context
       provisional = undefined
-      let verification: QQIdentityResult = retryCandidate || due ? 'unknown' : await verify(before.cookie)
+      let verification: QQIdentityResult = verifiedCookie === before.cookie ? 'valid' : retryCandidate || due ? 'unknown' : await verify(before.cookie)
       if (!stillCurrent(before)) return false
       let renewed = false
       let attempted = false
+      if (retryCandidate == null && (due || (credential.canRenew && verification === 'invalid')) && deps.prepareRenewal) {
+        const original = before
+        context = await deps.prepareRenewal(original, () => {
+          const current = deps.read()
+          return !current.pending && current.version === original.version
+        }).catch(() => undefined)
+        const selected = deps.read()
+        if (selected.pending || selected.version !== original.version) return false
+        if (context?.conflict) { setState(before.version, prevState === 'valid' ? 'valid' : 'unverified'); return false }
+        if (selected.cookie !== before.cookie) {
+          const adopted = parseQQWebCookie(selected.cookie)
+          if (!selected.cookie || adopted.platform !== credential.platform || adopted.accountId !== credential.accountId) return false
+          before = selected
+          credential = adopted
+          verification = context?.proof?.status === 'valid' ? 'valid' : await verify(before.cookie)
+          if (!stillCurrent(before)) return false
+          nextRenewalAt = getRenewalTime(credential)
+          due = credential.canRenew && deps.now() >= nextRenewalAt
+        }
+      }
       if (retryCandidate != null || due || (credential.canRenew && verification === 'invalid')) {
         attempted = true
         const result = retryCandidate ? { cookie: retryCandidate } : await deps.renew(before.cookie).catch(() => 'unknown' as const)
@@ -99,24 +126,33 @@ export const createQQAccountCoordinator = (deps: Dependencies) => {
         if (result === 'unknown' && verification === 'invalid') verification = 'unknown'
         if (typeof result !== 'string') {
           const candidate = result.cookie
-          const nextIdentity = await verify(candidate)
+          const proof = context && deps.verifyProof
+            ? await deps.verifyProof(candidate).catch(() => ({ result: 'unknown' as const }))
+            : { result: await verify(candidate), accountId: undefined }
+          const nextIdentity = proof.result
           if (!stillCurrent(before)) return false
           if (nextIdentity === 'unknown' && candidate !== before.cookie) {
             // The server may already have invalidated the old key. Keep rechecking the candidate after transient errors.
             // eslint-disable-next-line require-atomic-updates -- stillCurrent() guards this exact version and cookie.
-            provisional = { before: before.cookie, cookie: candidate }
+            provisional = { before: before.cookie, cookie: candidate, context }
             verification = 'unknown'
           }
           if (nextIdentity === 'valid') {
             if (candidate === before.cookie) verification = nextIdentity
             else {
+              if (context?.beforePersist) await context.beforePersist(before.cookie, candidate, 'accountId' in proof ? proof.accountId : undefined).catch(() => {})
+              if (!stillCurrent(before)) return false
               renewed = await deps.persist(before, candidate).catch(() => false)
               if (!stillCurrent(before, renewed ? candidate : before.cookie)) return false
-              if (renewed) verification = nextIdentity
+              if (renewed) {
+                verification = nextIdentity
+                // WebDAV I/O does not block authenticated playback callers.
+                if (context) void context.publish(before.cookie, candidate, 'accountId' in proof ? proof.accountId : undefined).catch(() => {})
+              }
               else {
                 // Keep the verified key for a later save if storage failed without a session change.
                 // eslint-disable-next-line require-atomic-updates -- stillCurrent() guards this exact version and cookie.
-                provisional = { before: before.cookie, cookie: candidate }
+                provisional = { before: before.cookie, cookie: candidate, context }
                 verification = 'unknown'
               }
             }
@@ -139,7 +175,7 @@ export const createQQAccountCoordinator = (deps: Dependencies) => {
       setState(before.version, state)
       deps.log({ reason, state, renewed, elapsedMs: deps.now() - now })
       return renewed && verification === 'valid'
-    })().finally(() => { if (flight === next) flight = undefined })
+    })().finally(() => { context?.finish?.(); if (flight === next) flight = undefined })
     return next.promise
   }
 

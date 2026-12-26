@@ -23,9 +23,18 @@
       <p v-if="saveError" class="p small" role="alert">{{ saveError }}</p>
 
       <h3 id="sync_webdav_items">{{ $t('setting__sync_webdav_items') }}<svg-icon class="help-icon" name="help-circle-outline" :aria-label="$t('setting__sync_webdav_download_tip') + '\n' + $t('setting__sync_webdav_settings_tip')" /></h3>
+      <div :class="$style.sharedOptions">
+        <span aria-hidden="true"></span>
+        <span>{{ $t('setting__sync_webdav_with_mobile') }}</span>
+        <template v-for="section in mobileSections" :key="section">
+          <base-checkbox :id="'setting_sync_webdav_' + section" :disabled="disabled" :model-value="sectionEnabled(section)" :label="$t('setting__sync_webdav_item_' + section)" @update:model-value="updateOption('sync.webdav.' + section, $event)" />
+          <base-checkbox :id="'setting_sync_webdav_' + section + '_mobile'" :disabled="disabled || !sectionEnabled(section)" :model-value="appSetting[`sync.webdav.${section}WithMobile`]" :class="$style.mobileChoice" :aria-label="$t('setting__sync_webdav_item_' + section) + ' · ' + $t('setting__sync_webdav_with_mobile')" @update:model-value="updateOption('sync.webdav.' + section + 'WithMobile', $event)" />
+        </template>
+      </div>
+      <p class="p small">{{ $t('setting__sync_webdav_mobile_tip') }}<template v-if="sectionEnabled('cookies')"> {{ $t('setting__sync_webdav_cookie_tip') }}</template></p>
       <div :class="$style.options">
         <base-checkbox
-          v-for="section in sections" :id="'setting_sync_webdav_' + section" :key="section" :disabled="disabled"
+          v-for="section in ordinarySections" :id="'setting_sync_webdav_' + section" :key="section" :disabled="disabled"
           :model-value="sectionEnabled(section)" :label="$t('setting__sync_webdav_item_' + section)"
           @update:model-value="updateOption('sync.webdav.' + section, $event)"
         />
@@ -60,10 +69,7 @@
         </span>
       </div>
 
-      <div class="p" :class="$style.buttons">
-        <base-btn min :disabled="disabled || !form.url.trim()" @click="importSources">{{ $t('setting__sync_webdav_import_sources') }}</base-btn>
-      </div>
-      <p v-if="sourceStatus" class="p small" :class="$style.status" role="status" aria-live="polite">{{ sourceStatus }}</p>
+
     </div>
     <material-modal :show="ignoreOpen" :bg-close="!webdav.busy" teleport="#view" width="480px" max-width="90%" max-height="85%" @close="ignoreOpen = false">
       <div :class="$style.conflictDialog">
@@ -101,6 +107,21 @@
                 </label>
               </div>
               <p v-if="conflict.kind === 'order'">{{ $t('setting__sync_webdav_playlist_order_hint') }}</p>
+            </fieldset>
+          </section>
+          <section v-if="cookieConflicts.length" :class="$style.conflictGroup">
+            <h3>{{ $t('setting__sync_webdav_item_cookies') }}</h3>
+            <fieldset v-for="row in cookieConflicts" :key="row.platform" :class="$style.conflictGroup" :disabled="webdav.busy">
+              <legend>{{ $t('source_' + row.platform) }}</legend>
+              <div :class="$style.conflictSides">
+                <label v-for="side in conflictSides" :key="side" :class="[$style.conflictSide, { [$style.chosen]: cookieChoices[row.platform] === side }]">
+                  <span :class="$style.conflictSideTitle">
+                    <input type="radio" :name="'webdav-cookie-' + row.platform" :checked="cookieChoices[row.platform] === side" :disabled="side === 'local' ? row.localMissing : row.remoteMissing" @change="cookieChoices[row.platform] = side" />
+                    {{ $t('setting__sync_webdav_conflict_' + side) }}
+                  </span>
+                  <span>{{ row[side] }}</span>
+                </label>
+              </div>
             </fieldset>
           </section>
           <fieldset v-for="group in conflictGroups" :key="group[0]" :class="$style.conflictGroup" :disabled="webdav.busy">
@@ -149,24 +170,24 @@
 </template>
 
 <script setup lang="ts">
-import { formatError, getErrorInfo } from '@common/utils/errorMessage'
+import { formatError } from '@common/utils/errorMessage'
 import { computed, reactive, ref, shallowRef, watch } from '@common/utils/vueTools'
 import { appSetting } from '@renderer/store/setting'
-import { readWebDAVSourceBackup, updateSetting, webdavIgnoredSettings } from '@renderer/utils/ipc'
-import { webdav, runWebDAVAction, buildWebDAVResolution, webdavErrorMessage } from '@renderer/store/webdav'
+import { updateSetting, webdavIgnoredSettings } from '@renderer/utils/ipc'
+import { webdav, runWebDAVAction, buildWebDAVResolution, initWebDAVStatus, webdavErrorMessage } from '@renderer/store/webdav'
 import { useI18n } from '@renderer/plugins/i18n'
 import { dialog } from '@renderer/plugins/Dialog'
-import { importWebDAVSourceBackup } from '@renderer/core/customSourceImport'
 import SyncDiffPanel from '@renderer/components/common/SyncDiffPanel.vue'
 
 const t = useI18n()
-const sections = ['playlists', 'downloadHistory', 'downloadTasks', 'settings', 'dislike'] as const
+void initWebDAVStatus(true).catch(() => {})
+const mobileSections = ['playlists', 'userApis', 'cookies'] as const
+const ordinarySections = ['downloadHistory', 'downloadTasks', 'settings', 'dislike'] as const
+const sections = [...mobileSections, ...ordinarySections] as const
 const connectionKeys = ['url', 'username', 'password', 'directory', 'playlistsDirectory'] as const
 const form = reactive({ url: '', username: '', password: '', directory: '', playlistsDirectory: '' })
 for (const key of connectionKeys) watch(() => appSetting[`sync.webdav.${key}`], value => { form[key] = value }, { immediate: true })
 const saving = ref(false)
-const sourceImporting = ref(false)
-const sourceStatus = ref('')
 const saved = ref(false)
 const saveError = ref('')
 const intervalInput = ref<string | number>(5)
@@ -178,24 +199,29 @@ const lastSuccessTime = computed(() => {
     ? new Date(result.lastSuccess).toLocaleString()
     : ''
 })
-const disabled = computed(() => saving.value || webdav.busy || sourceImporting.value)
+const disabled = computed(() => saving.value || webdav.busy)
 const dirty = computed(() => connectionKeys.some(key => form[key] != appSetting[`sync.webdav.${key}`]))
 const selected = computed(() => sections.filter(section => appSetting[`sync.webdav.${section}`]))
-const sectionEnabled = (section: LX.WebDAV.Section) => appSetting[`sync.webdav.${section}`]
+const sectionEnabled = (section: LX.WebDAV.Item) => appSetting[`sync.webdav.${section}`]
 const canSync = computed(() => appSetting['sync.webdav.enable'] && selected.value.length && form.url.trim())
-const sectionNames = (items: readonly LX.WebDAV.Section[]) => items.map(section => t(`setting__sync_webdav_item_${section}`)).join(t('sync_diff__list_separator'))
+const sectionNames = (items: readonly LX.WebDAV.Item[]) => items.map(section => t(`setting__sync_webdav_item_${section}`)).join(t('sync_diff__list_separator'))
 
 const describeError = (result: LX.WebDAV.Result) => {
   if ((result.error === 'local_changed' || result.error === 'remote_changed') && result.sections?.length === 1 && result.sections[0] === 'playlists') {
     return t('setting__sync_webdav_playlist_changed')
   }
   const message = webdavErrorMessage(result)
+  if (result.error === 'cookie_direction' && result.cookieSkipped?.length)
+    return result.cookieSkipped.map(platform => t(`source_${platform}`)).join(t('sync_diff__list_separator')) + ': ' + message
   if (result.diagnostic) return formatError(result.diagnostic, message, 'WEBDAV_LOCAL_ERROR')
   return formatError({ code: result.statusCode ? `HTTP_${result.statusCode}` : `WEBDAV_${(result.error ?? 'local_error').toUpperCase()}`, message }, result.sections?.length ? sectionNames(result.sections) : '')
 }
-const describeFailures = (result: LX.WebDAV.Result) => result.failures?.length ? result.failures.map(({ sections, error }) => describeError({
-  ...result, sections, error, diagnostic: undefined, statusCode: undefined, request: undefined,
-})).join('\n') : undefined
+const describeFailures = (result: LX.WebDAV.Result) => result.failures?.length ? [
+  ...result.failures.map(({ sections, error }) => describeError({
+    ...result, sections, error, diagnostic: undefined, statusCode: undefined, request: undefined,
+  })),
+  result.request,
+].filter(Boolean).join('\n') : undefined
 const pendingCount = computed(() => Object.keys(webdav.pending?.items ?? {}).length)
 const statusText = computed(() => {
   if (webdav.busy) return t('setting__sync_webdav_working')
@@ -223,7 +249,8 @@ const statusText = computed(() => {
   return withMerged(t('setting__sync_webdav_success', totals))
 })
 
-const settingLabels: Readonly<Partial<Record<string, string>>> = {
+type TranslationKey = Parameters<ReturnType<typeof useI18n>>[0]
+const settingLabels: Readonly<Partial<Record<string, TranslationKey>>> = {
   'common.controlBtnPosition': 'setting__basic_control_btn_position',
   'common.font': 'setting__basic_font',
   'common.fontSize': 'setting__basic_font_size',
@@ -285,7 +312,9 @@ const settingLabels: Readonly<Partial<Record<string, string>>> = {
   'download.maxTaskSizeMiB': 'setting__download_task_size_limit',
   'download.rateLimit': 'setting__download_rate_limit',
   'download.skipExistFile': 'setting__download_skip_exist_file',
-  'experimental.newHome': 'setting__advanced_experimental_new_home',
+  'experimental.enable': 'setting__experimental_enable_label',
+  'experimental.newHome': 'setting__experimental_new_home',
+  'ui.macosTitleBar': 'setting__experimental_macos_title_bar',
   'list.actionButtonsVisible': 'setting__list_action_btn',
   'list.addMusicLocationType': 'setting__list_add_music_location_type',
   'list.coverSize': 'setting__list_cover_size',
@@ -371,7 +400,7 @@ const settingLabels: Readonly<Partial<Record<string, string>>> = {
   'ui.windowControlsEnabled': 'setting__advanced_window_controls_enabled',
   'ui.windowControlsIconMode': 'setting__advanced_window_controls',
 }
-const settingOptions: Readonly<Partial<Record<string, Readonly<Partial<Record<string, string>>>>>> = {
+const settingOptions: Readonly<Partial<Record<string, Readonly<Partial<Record<string, TranslationKey>>>>>> = {
   'common.controlBtnPosition': { 'left': 'setting__basic_control_btn_position_left', 'right': 'setting__basic_control_btn_position_right' },
   'common.fontSize': { '14': 'setting__basic_font_size_14px', '15': 'setting__basic_font_size_15px', '16': 'setting__basic_font_size_16px', '17': 'setting__basic_font_size_17px', '18': 'setting__basic_font_size_18px', '19': 'setting__basic_font_size_19px' },
   'common.playBarProgressStyle': { 'full': 'setting__basic_playbar_progress_style_full', 'middle': 'setting__basic_playbar_progress_style_middle', 'mini': 'setting__basic_playbar_progress_style_mini' },
@@ -418,10 +447,12 @@ const playlistMergeSummaryText = computed(() => {
 const choices = ref<LX.WebDAV.Resolution['selection']>({})
 const visibleSettingConflicts = computed(() => (preview.value?.settingConflicts ?? []).slice(0, allSettings.value ? undefined : 25))
 const playlistChoices = ref<Partial<Record<string, LX.WebDAV.ConflictSide>>>({})
+const cookieChoices = ref<NonNullable<LX.WebDAV.Resolution['cookieChoices']>>({})
+const cookieConflicts = computed(() => preview.value?.cookieConflicts ?? [])
 const conflictNotice = ref('')
 const playlistConflicts = computed(() => preview.value?.conflictSnapshot?.items.playlists ? preview.value.playlistConflicts ?? [] : [])
 const playlistRemaining = computed(() => playlistConflicts.value.filter(({ id }) => playlistChoices.value[id] === undefined).length)
-const conflictSections = computed(() => sections.filter(section => (section !== 'playlists' || !playlistConflicts.value.length) &&
+const conflictSections = computed(() => sections.filter(section => section !== 'cookies' && (section !== 'playlists' || !playlistConflicts.value.length) &&
   preview.value?.conflictSnapshot?.items[section] && preview.value.conflictDetails?.[section]))
 const conflictGroups = computed(() => {
   const items = conflictSections.value
@@ -430,12 +461,12 @@ const conflictGroups = computed(() => {
     ? [section, 'downloadTasks' as const]
     : [section])
 })
-const chooseConflict = (group: LX.WebDAV.Section[], side: typeof conflictSides[number]) => {
+const chooseConflict = (group: LX.WebDAV.Item[], side: typeof conflictSides[number]) => {
   for (const section of group) choices.value[section] = side
 }
-const submission = computed(() => buildWebDAVResolution(preview.value, choices.value, playlistChoices.value))
+const submission = computed(() => buildWebDAVResolution(preview.value, choices.value, playlistChoices.value, cookieChoices.value))
 const chosenSections = computed(() => sections.filter(section => submission.value?.selection[section] !== undefined ||
-  (section === 'playlists' && submission.value?.playlistChoices !== undefined)))
+  (section === 'playlists' && submission.value?.playlistChoices !== undefined) || (section === 'cookies' && submission.value?.cookieChoices !== undefined)))
 const choiceCount = computed(() => chosenSections.value.length)
 const focusConflictDialog = () => { conflictDialog.value?.focus() }
 const closeConflicts = () => {
@@ -444,13 +475,21 @@ const closeConflicts = () => {
   preview.value = undefined
   choices.value = {}
   playlistChoices.value = {}
+  cookieChoices.value = {}
   conflictNotice.value = ''
 }
 const showConflicts = (result: LX.WebDAV.Result) => {
   allSettings.value = false
-  preview.value = !result.success && result.error !== 'conflict' && !result.conflictDetails ? undefined : result
+  const prior = preview.value
+  const source = result.conflictSnapshot?.items.userApis
+  if (source && !result.conflictDetails?.userApis && prior?.conflictDetails?.userApis &&
+      JSON.stringify(source) === JSON.stringify(prior.conflictSnapshot?.items.userApis)) {
+    result = { ...result, conflictDetails: { ...result.conflictDetails, userApis: prior.conflictDetails.userApis } }
+  }
+  preview.value = result.success || result.conflictDetails || result.cookieConflicts?.length || Object.keys(result.conflictSnapshot?.items ?? {}).length ? result : undefined
   choices.value = {}
   playlistChoices.value = {}
+  cookieChoices.value = {}
   conflictOpen.value = true
   conflictNotice.value = result.success || result.error === 'conflict' ? '' : (describeFailures(result) ?? describeError(result))
 }
@@ -520,28 +559,6 @@ const saveConnection = async() => {
   } finally { saving.value = false }
 }
 
-const importSources = async() => {
-  if (disabled.value) return
-  sourceImporting.value = true
-  sourceStatus.value = t('setting__sync_webdav_working')
-  try {
-    if (dirty.value && !await saveConnection()) {
-      sourceStatus.value = ''
-      return
-    }
-    const { imported, errors } = await importWebDAVSourceBackup(await readWebDAVSourceBackup())
-    sourceStatus.value = [t('user_api__imported', { count: imported.length }), ...errors].join('\n')
-  } catch (error) {
-    const { code } = getErrorInfo(error)
-    const message = code === 'missing_remote'
-      ? t('setting__sync_webdav_missing_source_backup')
-      : code === 'auth' || code === 'invalid_config' || code === 'network' || code === 'timeout' || code === 'http' || code === 'too_large' || code === 'redirect'
-        ? t(`setting__sync_webdav_error_${code}`)
-        : ''
-    sourceStatus.value = formatError(error, message, 'SOURCE_IMPORT_FAILED')
-  } finally { sourceImporting.value = false }
-}
-
 const updateOption = async(key: string, value: boolean | number) => {
   saveError.value = ''
   try { await updateSetting({ [key]: value }) } catch (error) { saveError.value = formatError(error, t('setting__sync_webdav_error_local_error'), 'WEBDAV_CONFIG_FAILED') }
@@ -585,6 +602,15 @@ const run = async(operation: 'sync' | 'upload' | 'download') => {
   flex-wrap: wrap;
   gap: 8px;
 }
+.sharedOptions {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) max-content;
+  max-width: 510px;
+  gap: 8px 16px;
+  align-items: center;
+  margin-bottom: 8px;
+}
+.mobileChoice { justify-self: center; }
 .options {
   display: flex;
   flex-wrap: wrap;
