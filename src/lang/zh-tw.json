@@ -1478,5 +1478,12 @@
   "setting__cookie_status_error": "檢查失敗（網路原因），可點「測試」重試",
   "home2__state_checking": "檢查中…",
   "home2__state_expired": "登入已過期",
-  "home2__state_error": "檢查失敗"
+  "home2__state_error": "檢查失敗",
+  "setting__sync_webdav_ignore": "忽略",
+  "setting__sync_webdav_unignore": "取消忽略",
+  "setting__sync_webdav_ignored_count": "已忽略的設定 · {count} 項",
+  "setting__sync_webdav_ignore_scope": "套用至全部未忽略的系統設定",
+  "setting__sync_webdav_expand_settings": "展開全部",
+  "setting__sync_webdav_ignored_notice": "已忽略，僅此裝置生效",
+  "setting__sync_webdav_play_mode": "播放模式"
 }

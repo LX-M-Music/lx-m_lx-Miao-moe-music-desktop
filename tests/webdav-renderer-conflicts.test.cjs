@@ -577,3 +577,45 @@ test('configuration and online changes during auto sync coalesce on completion; 
     assert.deepEqual(scheduler.delays(), [])
   } finally { scheduler.unmount() }
 })
+
+test('ignore IPC permits only a local key and boolean; setting group template renders stable rows and expands', () => {
+  const policy = loadTypescript({ path: require('node:path'), os: require('node:os'), crypto: require('node:crypto'), 'electron-log/node': { hooks: [], error() {} } })('src/main/utils/ipcPolicy.ts')
+  const url = 'file:///window/main.html'
+  const sender = { mainFrame: { url }, once() {}, isDestroyed: () => false }
+  const event = { sender, senderFrame: sender.mainFrame }
+  policy.registerIpcWindow(sender, 'main', url)
+  const send = params => policy.assertIpcRequest(event, 'winMain_webdav_ignored_settings', params)
+  assert.doesNotThrow(() => send(undefined))
+  assert.doesNotThrow(() => send({ key: 'theme.id', ignored: true }))
+  assert.throws(() => send({ key: 'theme.id', ignored: 'false' }), { code: 'IPC_ARGUMENT_INVALID' })
+  const { parse, compileScript, compileTemplate } = require('@vue/compiler-sfc')
+  const filename = 'src/renderer/views/Setting/components/SettingSync/SyncWebDAV.vue'
+  const parsed = parse(require('node:fs').readFileSync(filename, 'utf8'), { filename })
+  const script = compileScript(parsed.descriptor, { id: 'webdav-ignore-ui' })
+  const template = compileTemplate({ source: parsed.descriptor.template.content, filename, id: 'webdav-ignore-ui', compilerOptions: { bindingMetadata: script.bindings } })
+  assert.deepEqual(template.errors, [])
+  assert.match(template.code, /changeIgnored\(row.key, true\)/)
+  assert.match(template.code, /setting__sync_webdav_expand_settings/)
+  assert.match(template.code, /setting__sync_webdav_ignored_count/)
+})
+
+test('visible setting labels and option values reuse keys available in every locale', () => {
+  const fs = require('node:fs')
+  const ts = require('typescript')
+  const source = fs.readFileSync('src/renderer/views/Setting/components/SettingSync/SyncWebDAV.vue', 'utf8')
+  const code = source.slice(source.indexOf('const settingLabels:'), source.indexOf('const ignoredKeys:') < 0 ? source.indexOf('const ignoredKeys =') : source.indexOf('const ignoredKeys:'))
+  const compiled = ts.transpileModule(code + '\nreturn { settingLabels, settingOptions, settingName, settingValue }', { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText
+  for (const locale of ['zh-cn', 'zh-tw', 'en-us']) {
+    const dict = JSON.parse(fs.readFileSync('src/lang/' + locale + '.json', 'utf8'))
+    const t = (key, params) => dict[key]?.replace('{num}', params?.num ?? '') ?? key
+    const { settingLabels, settingOptions, settingName, settingValue } = new Function('t', 'appSetting', compiled)(t, { 'player.startupAutoPlay': true })
+    for (const key of [...Object.values(settingLabels), ...Object.values(settingOptions).flatMap(Object.values)]) assert(Object.hasOwn(dict, key), locale + ': ' + key)
+    assert(Object.keys(settingLabels).length >= 120)
+    assert.equal(settingName('player.playQuality'), dict.setting__play_playQuality)
+    assert.equal(settingName('desktopLyric.direction'), dict.setting__desktop_lyric_direction)
+    assert.equal(settingName('ui.animationSpeed'), dict.setting__advanced_ui_anim_speed)
+    assert.equal(settingValue('player.togglePlayMethod', 'listLoop'), dict.player__play_toggle_mode_list_loop)
+    assert.equal(settingValue('player.startupAutoPlay', 'true'), dict.smart_playlist__yes)
+    assert.equal(settingName('unknown.hiddenKey'), 'unknown.hiddenKey')
+  }
+})

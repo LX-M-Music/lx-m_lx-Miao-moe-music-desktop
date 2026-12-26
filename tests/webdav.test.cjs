@@ -1868,3 +1868,168 @@ test('upstream backup rotation: preserves the previous two overwritten local sna
   assert.deepEqual(playlistIds(f.stores.get('webdav-local-backup-1').data.playlists), ['2'])
   assert.deepEqual(playlistIds(f.stores.get('webdav-local-backup-2').data.playlists), before)
 })
+
+test('ignore setting preserves raw cloud value for sync, overwrite cloud, overwrite local and resolve, across 304 and restart', async t => {
+  const f = await fixture(t, ['settings'])
+  const m = f.load('src/main/modules/webdav/index.ts')
+  const { portableSettings } = f.load('src/main/modules/webdav/data.ts')
+  f.settings['common.fontSize'] = 15
+  f.settings['player.volume'] = 0.3
+  f.dav.seed({ settings: { ...portableSettings(f.settings), 'common.fontSize': 18, 'player.volume': 0.6, 'future.setting': 'legacy-cloud-value' } })
+  const first = await f.run('inspect')
+  assert(first.settingConflicts.some(row => row.key === 'player.volume'))
+  const requests = f.dav.requests.length
+  const ignored = await m.updateWebDAVIgnoredSetting('player.volume', true)
+  assert.deepEqual(ignored.keys, ['player.volume'])
+  assert.equal(f.dav.requests.length, requests)
+  assert.deepEqual(ignored.rows.map(row => row.key), ['common.fontSize'])
+  const stale = await f.run('resolve', { selection: { settings: 'remote' }, expected: first.conflictSnapshot })
+  assert.equal(stale.error, 'remote_changed')
+  assert.equal(f.settings['player.volume'], 0.3)
+  assert((await f.run('upload')).success)
+  const readCloud = () => JSON.parse(f.dav.files.get(f.dav.file)).data.settings
+  assert.equal(readCloud()['player.volume'], 0.6)
+  assert.equal(readCloud()['future.setting'], 'legacy-cloud-value')
+  f.settings['player.volume'] = 0.4
+  f.stores.set('config_v2', { setting: structuredClone(f.settings) })
+  assert((await f.run('sync')).success)
+  const next = await f.run('sync')
+  assert.deepEqual(next.uploaded, [])
+  assert.deepEqual(next.downloaded, [])
+  assert.equal(readCloud()['future.setting'], 'legacy-cloud-value')
+  f.dav.seed({ settings: { ...readCloud(), 'common.fontSize': 19, 'player.volume': 0.8 } })
+  assert((await f.run('download')).success)
+  assert.equal(f.settings['common.fontSize'], 19)
+  assert.equal(f.settings['player.volume'], 0.4)
+  const restart = f.restart()
+  assert.deepEqual(restart.getWebDAVIgnoredSettings(), ['player.volume'])
+  assert((await restart.runWebDAV('sync')).success)
+  await restart.updateWebDAVIgnoredSetting('player.volume', false)
+  const unignored = await restart.runWebDAV('sync')
+  assert.equal(unignored.error, 'conflict')
+  assert.equal(f.settings['player.volume'], 0.4)
+  assert.equal(readCloud()['player.volume'], 0.8)
+})
+
+test('ignore theme is one key and all ignored skips cloud creation; toggling back invalidates old scope', async t => {
+  const f = await fixture(t, ['settings'])
+  const m = f.load('src/main/modules/webdav/index.ts')
+  const data = f.load('src/main/modules/webdav/data.ts')
+  assert((await f.run('upload')).success)
+  const remote = JSON.parse(f.dav.files.get(f.dav.file)).data.settings
+  await m.updateWebDAVIgnoredSetting('theme.darkId', true)
+  assert.deepEqual(m.getWebDAVIgnoredSettings(), ['theme.id'])
+  assert.deepEqual(data.filterIgnoredSettings({'theme.id':'a','theme.lightId':'b','theme.darkId':'c','tray.themeId':'x'}, ['theme.id']), {'tray.themeId':'x'})
+  await m.updateWebDAVIgnoredSetting('theme.id', false)
+  f.settings['common.fontSize'] = 22
+  const result = await f.run('sync')
+  assert.equal(result.error, 'conflict')
+  assert.deepEqual(JSON.parse(f.dav.files.get(f.dav.file)).data.settings, remote)
+  for (const key of Object.keys(data.portableSettings(f.settings))) await m.updateWebDAVIgnoredSetting(key, true)
+  f.dav.files.delete(f.dav.file)
+  const count = f.dav.requests.length
+  assert((await f.run('upload')).success)
+  assert.equal(f.dav.requests.length, count)
+  assert(!f.dav.files.has(f.dav.file))
+})
+
+test('settings scope change on another target cannot resurrect previous direction; 412 respects ignored raw cloud values', async t => {
+  const f = await fixture(t, ['settings'])
+  const m = f.load('src/main/modules/webdav/index.ts')
+  assert((await f.run('upload')).success)
+  f.settings['sync.webdav.directory'] = 'elsewhere'
+  assert((await f.run('upload')).success)
+  await m.updateWebDAVIgnoredSetting('player.volume', true)
+  await m.updateWebDAVIgnoredSetting('player.volume', false)
+  f.settings['sync.webdav.directory'] = 'lx-music'
+  f.settings['common.fontSize'] = 22
+  assert.equal((await f.run('sync')).error, 'conflict')
+  await m.updateWebDAVIgnoredSetting('player.volume', true)
+  const readCloud = () => JSON.parse(f.dav.files.get(f.dav.file)).data.settings
+  f.dav.control.beforeRequest = req => {
+    if (req.method !== 'PUT') return
+    f.dav.control.beforeRequest = null
+    f.dav.seed({ settings: { ...readCloud(), 'player.volume': 0.1 } })
+  }
+  assert.equal((await f.run('upload')).error, 'remote_changed')
+  assert.equal(readCloud()['player.volume'], 0.1)
+  assert((await f.run('upload')).success)
+  assert.equal(readCloud()['common.fontSize'], 22)
+  assert.equal(readCloud()['player.volume'], 0.1)
+})
+
+test('setting conflict exposes all differences with stable keys and theme bundle before UI limit', async t => {
+  const f = await fixture(t, ['settings'])
+  f.settings['common.fontSize'] = 19
+  const m = f.load('src/main/modules/webdav/index.ts')
+  const { portableSettings } = f.load('src/main/modules/webdav/data.ts')
+  const local = portableSettings(f.settings)
+  const changed = Object.fromEntries(Object.entries(local).filter(([key, value]) => typeof value === 'boolean' || typeof value === 'number').slice(0, 35).map(([key, value]) => [key, typeof value === 'boolean' ? !value : value + 1]))
+  f.dav.seed({ settings: { ...local, ...changed, 'theme.id': 'custom', 'theme.lightId': 'custom', 'theme.darkId': 'custom' } })
+  const result = await f.run('inspect')
+  assert(result.settingConflicts.length > 25)
+  assert.equal(result.settingConflicts.filter(row => row.key === 'theme.id').length, 1)
+  const key = result.settingConflicts[25].key
+  const ignored = await m.updateWebDAVIgnoredSetting(key, true)
+  assert(ignored.keys.includes(key))
+  assert(!ignored.rows.some(row => row.key === key))
+  assert(ignored.settings)
+  const resolved = await f.run('resolve', { selection: { settings: 'local' }, expected: { ...result.conflictSnapshot, items: { settings: ignored.settings } } })
+  assert(resolved.success)
+  assert.deepEqual(JSON.parse(f.dav.files.get(f.dav.file)).data.settings[key], changed[key])
+})
+
+test('changing ignore scope does not turn a previously synced missing cloud document into an automatic overwrite', async t => {
+  const f = await fixture(t, ['settings'])
+  const m = f.load('src/main/modules/webdav/index.ts')
+  assert((await f.run('upload')).success)
+  await m.updateWebDAVIgnoredSetting('player.volume', true)
+  f.dav.files.delete(f.dav.file)
+  assert.equal((await f.run('sync')).error, 'conflict')
+  assert(!f.dav.files.has(f.dav.file))
+})
+
+test('unresolved settings never stamp an old baseline with a new ignore scope even when inspect temporarily clears the conflict', async t => {
+  const f = await fixture(t, ['settings'])
+  const m = f.load('src/main/modules/webdav/index.ts')
+  assert((await f.run('upload')).success)
+  await m.updateWebDAVIgnoredSetting('player.volume', true)
+  await m.updateWebDAVIgnoredSetting('player.volume', false)
+  f.settings['common.fontSize'] = 20
+  assert.equal((await f.run('sync')).error, 'conflict')
+  const remote = JSON.parse(f.dav.files.get(f.dav.file)).data.settings
+  f.dav.seed({ settings: { ...remote, 'common.fontSize': 20 } })
+  assert.equal((await f.run('inspect')).conflictSnapshot.items.settings, undefined)
+  f.settings['common.fontSize'] = remote['common.fontSize']
+  const result = await f.run('sync')
+  assert.equal(result.error, 'conflict')
+  assert.equal(f.settings['common.fontSize'], remote['common.fontSize'])
+  assert.equal(JSON.parse(f.dav.files.get(f.dav.file)).data.settings['common.fontSize'], 20)
+})
+
+test('first sync with a saved nonempty ignore list fences default download and creates only participating settings when cloud is absent', async t => {
+  const f = await fixture(t, ['settings'])
+  const m = f.load('src/main/modules/webdav/index.ts')
+  const { portableSettings } = f.load('src/main/modules/webdav/data.ts')
+  const original = portableSettings(f.settings)
+  await m.updateWebDAVIgnoredSetting('player.volume', true)
+  assert.deepEqual(m.getWebDAVIgnoredSettings(), ['player.volume'])
+  const stored = f.stores.get('webdav')
+  assert.match(stored.ignoredSettings.scope, /^[a-f0-9]{64}$/)
+  assert.equal(stored.baseline, undefined)
+  f.dav.seed({ settings: { ...original, 'common.fontSize': 20, 'player.volume': 0.3 } })
+  const result = await f.run('sync')
+  assert.equal(result.error, 'conflict')
+  assert.deepEqual(result.uploaded, [])
+  assert.deepEqual(result.downloaded, [])
+  assert.equal(f.settings['common.fontSize'], original['common.fontSize'])
+  assert.equal(f.settings['player.volume'], original['player.volume'])
+  assert.equal(JSON.parse(f.dav.files.get(f.dav.file)).data.settings['player.volume'], 0.3)
+  f.settings['sync.webdav.directory'] = 'new-target'
+  const created = await f.run('sync')
+  assert(created.success)
+  assert.deepEqual(created.uploaded, ['settings'])
+  const remote = JSON.parse(f.dav.files.get('/dav/new-target/lx-music-sync.json')).data.settings
+  assert.equal(remote['common.fontSize'], original['common.fontSize'])
+  assert.equal(Object.hasOwn(remote, 'player.volume'), false)
+})

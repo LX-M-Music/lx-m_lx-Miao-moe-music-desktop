@@ -17,6 +17,14 @@ const deviceSettings = new Set([
   'desktopLyric.x', 'desktopLyric.y',
 ])
 
+const themeKeys = ['theme.id', 'theme.lightId', 'theme.darkId'] as const
+export const ignoreSettingKey = (key: string) => themeKeys.some(item => item === key) ? 'theme.id' : key
+export const filterIgnoredSettings = (settings: Partial<LX.AppSetting> | undefined, ignored: readonly string[]) => settings === undefined || !ignored.length ? settings :
+  Object.fromEntries(Object.entries(settings).filter(([key]) => !ignored.includes(ignoreSettingKey(key)))) as Partial<LX.AppSetting>
+
+export const mergeIgnoredCloudSettings = (local: Partial<LX.AppSetting>, remote: Partial<LX.AppSetting> | undefined) =>
+  ({ ...remote, ...local })
+
 export const portableSettings = (settings: Partial<LX.AppSetting>): Partial<LX.AppSetting> => {
   const result: Partial<LX.AppSetting> = {}
   for (const key of Object.keys(defaultSetting) as Array<keyof LX.AppSetting>) {
@@ -32,6 +40,19 @@ export const portableSettings = (settings: Partial<LX.AppSetting>): Partial<LX.A
     Object.assign(result, { [key]: value })
   }
   return result
+}
+
+export const canIgnoreSetting = (key: string) => Object.hasOwn(portableSettings(defaultSetting), key)
+
+export const settingConflicts = (local: Partial<LX.AppSetting> = {}, remote: Partial<LX.AppSetting> = {}): LX.WebDAV.SettingConflict[] => {
+  const keys = [...new Set([...Object.keys(local), ...Object.keys(remote)])] as Array<keyof LX.AppSetting>
+  const changed = keys.filter(key => hash(local[key]) !== hash(remote[key]))
+  const groups = [...new Set(changed.map(ignoreSettingKey))]
+  const describe = (value: unknown) => value === undefined ? '—' : String(value).slice(0, 120)
+  return groups.map(key => {
+    const fields = key === 'theme.id' ? themeKeys : [key as keyof LX.AppSetting]
+    return { key, local: fields.map(field => describe(local[field])).join(' / '), remote: fields.map(field => describe(remote[field])).join(' / ') }
+  })
 }
 
 const validMusic = (value: unknown, onlineOnly = false): value is LX.Music.MusicInfo => {

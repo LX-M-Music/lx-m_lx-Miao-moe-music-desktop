@@ -31,6 +31,10 @@
         />
       </div>
 
+      <div v-if="ignoredKeys.length" class="p" :class="$style.buttons">
+        <base-btn min :disabled="disabled" @click="ignoreOpen = true">{{ $t('setting__sync_webdav_ignored_count', { count: ignoredKeys.length }) }} ›</base-btn>
+      </div>
+      <p v-if="ignoreNotice" class="p small" role="status">{{ ignoreNotice }}</p>
       <div class="p">
         <base-checkbox id="setting_sync_webdav_auto" :disabled="disabled" :model-value="appSetting['sync.webdav.autoSync']" :label="$t('setting__sync_webdav_auto')" @update:model-value="updateOption('sync.webdav.autoSync', $event)" />
         <common-setting-reveal :show="appSetting['sync.webdav.autoSync']" depends="setting_sync_webdav_auto">
@@ -57,7 +61,20 @@
       </div>
 
     </div>
-    <material-modal :show="conflictOpen" :bg-close="!webdav.busy" teleport="#view" width="640px" max-width="90%" max-height="85%" @close="closeConflicts" @after-enter="focusConflictDialog">
+    <material-modal :show="ignoreOpen" :bg-close="!webdav.busy" teleport="#view" width="480px" max-width="90%" max-height="85%" @close="ignoreOpen = false">
+      <div :class="$style.conflictDialog">
+        <h2>{{ $t('setting__sync_webdav_ignored_count', { count: ignoredKeys.length }) }}</h2>
+        <div :class="$style.conflictBody">
+          <div v-for="key in ignoredKeys" :key="key" class="p" :class="$style.buttons">
+            <span>{{ settingName(key) }}</span>
+            <base-btn min :disabled="webdav.busy" @click="changeIgnored(key, false)">{{ $t('setting__sync_webdav_unignore') }}</base-btn>
+          </div>
+          <p v-if="ignoreNotice" role="status">{{ ignoreNotice }}</p>
+        </div>
+        <base-btn :disabled="webdav.busy" @click="ignoreOpen = false">{{ $t('setting__sync_webdav_conflict_later') }}</base-btn>
+      </div>
+    </material-modal>
+    <material-modal :show="conflictOpen"  :bg-close="!webdav.busy" teleport="#view" width="640px" max-width="90%" max-height="85%" @close="closeConflicts" @after-enter="focusConflictDialog">
       <form ref="conflictDialog" :class="$style.conflictDialog" role="dialog" aria-modal="true" aria-labelledby="webdav_conflict_title" tabindex="-1" @keydown.esc.prevent.stop="closeConflicts" @submit.prevent="resolveConflicts">
         <h2 id="webdav_conflict_title">{{ $t('setting__sync_webdav_conflict_title') }}</h2>
         <div :class="$style.conflictBody">
@@ -85,6 +102,18 @@
           <fieldset v-for="group in conflictGroups" :key="group[0]" :class="$style.conflictGroup" :disabled="webdav.busy">
             <legend>{{ group.map(section => $t('setting__sync_webdav_item_' + section)).join(' / ') }}</legend>
             <p v-if="group[0] === 'playlists' && !preview?.conflictSnapshot?.items.playlists?.remoteMissing">{{ $t('setting__sync_webdav_playlist_no_base') }}</p>
+            <template v-if="group[0] === 'settings'">
+              <p>{{ $t('setting__sync_webdav_ignore_scope') }}</p>
+              <div v-for="row in visibleSettingConflicts" :key="row.key" :class="$style.conflictGroup">
+                <div :class="$style.buttons">
+                  <span>{{ settingName(row.key) }}</span>
+                  <base-btn min type="button" :disabled="webdav.busy" @click="changeIgnored(row.key, true)">{{ $t('setting__sync_webdav_ignore') }}</base-btn>
+                </div>
+                <p>{{ $t('setting__sync_webdav_conflict_local') }}: {{ settingValue(row.key, row.local) }}</p>
+                <p>{{ $t('setting__sync_webdav_conflict_remote') }}: {{ settingValue(row.key, row.remote) }}</p>
+              </div>
+              <base-btn v-if="!allSettings && (preview?.settingConflicts?.length ?? 0) > 25" min type="button" @click="allSettings = true">{{ $t('setting__sync_webdav_expand_settings') }}</base-btn>
+            </template>
             <div :class="$style.conflictSides">
               <label v-for="side in conflictSides" :key="side" :class="[$style.conflictSide, { [$style.chosen]: choices[group[0]] === side }]">
                 <span :class="$style.conflictSideTitle">
@@ -95,8 +124,8 @@
                 <template v-else>
                   <template v-for="section in group" :key="section">
                     <span v-if="group.length > 1">{{ $t('setting__sync_webdav_item_' + section) }}</span>
-                    <ul v-if="preview?.conflictDetails?.[section]?.[side]?.length">
-                      <li v-for="(summary, index) in preview?.conflictDetails?.[section]?.[side]" :key="index">{{ section === 'settings' ? settingSummary(summary) : summary }}</li>
+                    <ul v-if="section !== 'settings' && preview?.conflictDetails?.[section]?.[side]?.length">
+                      <li v-for="(summary, index) in preview?.conflictDetails?.[section]?.[side]" :key="index">{{ summary }}</li>
                     </ul>
                   </template>
                 </template>
@@ -119,7 +148,7 @@
 import { formatError } from '@common/utils/errorMessage'
 import { computed, reactive, ref, shallowRef, watch } from '@common/utils/vueTools'
 import { appSetting } from '@renderer/store/setting'
-import { updateSetting } from '@renderer/utils/ipc'
+import { updateSetting, webdavIgnoredSettings } from '@renderer/utils/ipc'
 import { webdav, runWebDAVAction, buildWebDAVResolution, webdavErrorMessage } from '@renderer/store/webdav'
 import { useI18n } from '@renderer/plugins/i18n'
 import { dialog } from '@renderer/plugins/Dialog'
@@ -166,7 +195,7 @@ const statusText = computed(() => {
   const result = webdav.result
   if (!result) return t('setting__sync_webdav_idle')
   if (result.operation === 'test' && result.success) return t('setting__sync_webdav_test_success')
-  const count = Object.keys(result.conflictSnapshot?.items ?? {}).length
+  const count = pendingCount.value
   const merged = result.playlistsMerged === true
   const totals = {
     uploaded: result.uploaded.filter(section => !merged || section !== 'playlists').length,
@@ -182,26 +211,194 @@ const statusText = computed(() => {
     const error = failures ?? (!result.success && result.error !== 'conflict' ? describeError(result) : '')
     return withMerged(error ? summary + '\n' + error : summary)
   }
-  if (!result.success) return failures ?? describeError(result)
+  if (!result.success) return failures ?? (result.error === 'conflict' && !count ? t('setting__sync_webdav_idle') : describeError(result))
   if (!totals.uploaded && !totals.downloaded) return merged ? withMerged('') : t('setting__sync_webdav_up_to_date')
   return withMerged(t('setting__sync_webdav_success', totals))
 })
 
-const settingLabels = {
+const settingLabels: Readonly<Partial<Record<string, string>>> = {
+  'common.controlBtnPosition': 'setting__basic_control_btn_position',
   'common.font': 'setting__basic_font',
   'common.fontSize': 'setting__basic_font_size',
+  'common.isShowAnimation': 'setting__basic_show_animation',
   'common.langId': 'setting__basic_lang',
+  'common.playBarProgressStyle': 'setting__basic_playbar_progress_style',
   'common.randomAnimate': 'setting__basic_animation',
-  'player.volume': 'mini_player__volume',
-  'player.volumeNormalization': 'setting__play_volume_normalization',
+  'common.showChangeLog': 'setting__update_show_change_log',
+  'common.showErrorDialog': 'setting__advanced_show_error_dialog',
+  'common.sourceNameType': 'setting__basic_sourcename',
+  'common.startInFullscreen': 'setting__basic_start_in_fullscreen',
+  'common.transparentWindow': 'setting__other_transparent_window',
+  'common.tryAutoUpdate': 'setting__update_try_auto_update',
+  'common.useUpdateMirror': 'setting__update_use_mirror',
+  'desktopLyric.audioVisualization': 'setting__desktop_lyric_audio_visualization',
+  'desktopLyric.backgroundOpacity': 'setting__desktop_lyric_background_opacity',
+  'desktopLyric.direction': 'setting__desktop_lyric_direction',
+  'desktopLyric.enable': 'setting__desktop_lyric_enable',
+  'desktopLyric.fullscreenHide': 'setting__desktop_lyric_fullscreen_hide',
+  'desktopLyric.isAlwaysOnTop': 'setting__desktop_lyric_always_on_top',
+  'desktopLyric.isAlwaysOnTopLoop': 'setting__desktop_lyric_always_on_top_loop',
+  'desktopLyric.isDelayScroll': 'setting__desktop_lyric_delay_scroll',
+  'desktopLyric.isHoverHide': 'setting__desktop_lyric_hover_hide',
+  'desktopLyric.isLock': 'setting__desktop_lyric_lock',
+  'desktopLyric.isLockScreen': 'setting__desktop_lyric_lock_screen',
+  'desktopLyric.isShowTaskbar': 'setting__desktop_lyric_show_taskbar',
+  'desktopLyric.isSingleLine': 'setting__desktop_lyric_single_line',
+  'desktopLyric.pauseHide': 'setting__desktop_lyric_pause_hide',
+  'desktopLyric.scrollAlign': 'setting__desktop_lyric_scroll_align',
+  'desktopLyric.style.align': 'setting__desktop_lyric_align',
+  'desktopLyric.style.ellipsis': 'setting__desktop_lyric_ellipsis',
   'desktopLyric.style.font': 'setting__desktop_lyric_font',
-} as const
-const settingSummary = (summary: string) => {
-  const split = summary.indexOf(': ')
-  if (split < 0) return summary
-  const key = summary.slice(0, split) as keyof typeof settingLabels
-  return Object.hasOwn(settingLabels, key) ? t(settingLabels[key]) + summary.slice(split) : summary
+  'desktopLyric.style.fontSize': 'setting__basic_font_size',
+  'desktopLyric.style.isFontWeightExtended': 'setting__desktop_lyric_font_weight_extended',
+  'desktopLyric.style.isFontWeightFont': 'setting__desktop_lyric_font_weight_font',
+  'desktopLyric.style.isFontWeightLine': 'setting__desktop_lyric_font_weight_line',
+  'desktopLyric.style.isZoomActiveLrc': 'desktop_lyric__lrc_active_zoom_on',
+  'desktopLyric.style.lineGap': 'setting__desktop_lyric_line_gap',
+  'desktopLyric.style.lyricPlayedColor': 'setting__desktop_lyric_played_color',
+  'desktopLyric.style.lyricShadowColor': 'setting__desktop_lyric_shadow_color',
+  'desktopLyric.style.lyricUnplayColor': 'setting__desktop_lyric_unplay_color',
+  'download.autoResume': 'setting__download_auto_resume',
+  'download.enable': 'setting__download_enable',
+  'download.fileName': 'setting__download_name',
+  'download.isDownloadLrc': 'setting__download_lyric',
+  'download.isDownloadLxLrc': 'setting__download_lxlyric',
+  'download.isDownloadRLrc': 'setting__download_rlyric',
+  'download.isDownloadTLrc': 'setting__download_tlyric',
+  'download.isEmbedLyric': 'setting__download_embed_lyric',
+  'download.isEmbedLyricLx': 'setting__download_embed_lxlyric',
+  'download.isEmbedLyricR': 'setting__download_embed_rlyric',
+  'download.isEmbedLyricT': 'setting__download_embed_tlyric',
+  'download.isEmbedPic': 'setting__download_embed_pic',
+  'download.isSavePathGroupByListName': 'setting_download_save_group_list_name',
+  'download.isUseOtherSource': 'setting__download_use_other_source',
+  'download.lrcFormat': 'setting__download_lyric_format',
+  'download.maxBatchSizeMiB': 'setting__download_batch_size_limit',
+  'download.maxDownloadNum': 'setting__download_max_num',
+  'download.maxTaskSizeMiB': 'setting__download_task_size_limit',
+  'download.rateLimit': 'setting__download_rate_limit',
+  'download.skipExistFile': 'setting__download_skip_exist_file',
+  'experimental.newHome': 'setting__advanced_experimental_new_home',
+  'list.actionButtonsVisible': 'setting__list_action_btn',
+  'list.addMusicLocationType': 'setting__list_add_music_location_type',
+  'list.coverSize': 'setting__list_cover_size',
+  'list.isClickPlayList': 'setting__list_click_action',
+  'list.isSaveScrollLocation': 'setting__list_scroll',
+  'list.isShowSearchBar': 'setting__list_search_bar',
+  'list.isShowSource': 'setting__list_source',
+  'list.loadingMode': 'setting__list_loading_mode',
+  'miniPlayer.autoHideControls': 'mini_player__hide_controls',
+  'miniPlayer.backgroundOpacity': 'setting__mini_player_background_opacity',
+  'miniPlayer.enable': 'setting__mini_player_enable',
+  'miniPlayer.fullscreenHide': 'setting__mini_player_fullscreen_hide',
+  'miniPlayer.isAlwaysOnTop': 'mini_player__pin',
+  'miniPlayer.isAlwaysOnTopLoop': 'setting__mini_player_top_loop',
+  'miniPlayer.isLock': 'mini_player__lock',
+  'miniPlayer.isLockScreen': 'setting__mini_player_lock_screen',
+  'miniPlayer.isShowTaskbar': 'setting__mini_player_taskbar',
+  'miniPlayer.showBorder': 'mini_player__show_border',
+  'odc.isAutoClearSearchInput': 'setting__odc_clear_search_input',
+  'odc.isAutoClearSearchList': 'setting__odc_clear_search_list',
+  'playDetail.isDelayScroll': 'setting__play_detail_lyric_delay_scroll',
+  'playDetail.isLyricFade': 'setting__advanced_background_lyric_fade',
+  'playDetail.isShowLyricProgressSetting': 'setting__play_detail_lyric_progress',
+  'playDetail.isZoomActiveLrc': 'setting__play_detail_font_zoom',
+  'playDetail.style.align': 'setting__play_detail_align',
+  'playDetail.style.fontSize': 'setting__play_detail_font_size',
+  'playDetail.style.fontWeight': 'setting__play_detail_font_weight',
+  'player.audioVisualization': 'audio_visualization',
+  'player.autoSkipOnError': 'setting__play_auto_skip_on_error',
+  'player.fadeDuration': 'setting__advanced_play_fade_duration',
+  'player.fadeInFadeOut': 'setting__advanced_play_fade',
+  'player.gaplessPlayback': 'setting__advanced_play_gapless',
+  'player.isAutoCleanPlayedList': 'setting__play_auto_clean_played_list',
+  'player.isMaxOutputChannelCount': 'setting__play_max_output_channel_count',
+  'player.isMediaDeviceRemovedStopPlay': 'setting__play_mediaDevice_remove_stop_play',
+  'player.isMute': 'mini_player__mute',
+  'player.isPlayLxlrc': 'setting__play_lyric_lxlrc',
+  'player.isS2t': 'setting__play_lyric_s2t',
+  'player.isSavePlayTime': 'setting__play_save_play_time',
+  'player.isShowLyricRoma': 'setting__play_lyric_roma',
+  'player.isShowLyricTranslation': 'setting__play_lyric_transition',
+  'player.isShowStatusBarLyric': 'setting__play_statusbar_lyric',
+  'player.isShowTaskProgess': 'setting__play_task_bar',
+  'player.isSwapLyricTranslationAndRoma': 'setting__player_swap_lyric_trans_roma',
+  'player.maxVolume': 'setting__play_max_volume',
+  'player.playQuality': 'setting__play_playQuality',
+  'player.playbackRate': 'player__playback_rate',
+  'player.powerSaveBlocker': 'setting__play_power_save_blocker',
+  'player.preservesPitch': 'player__playback_preserves_pitch',
+  'player.soundEffect.convolution.mainGain': 'player__sound_effect_convolution_main_gain',
+  'player.soundEffect.convolution.sendGain': 'player__sound_effect_convolution_send_gain',
+  'player.soundEffect.panner.enable': 'player__sound_effect_panner',
+  'player.soundEffect.panner.soundR': 'player__sound_effect_panner_sound_r',
+  'player.soundEffect.panner.speed': 'player__sound_effect_panner_sound_speed',
+  'player.soundEffect.pitchShifter.playbackRate': 'player__sound_effect_pitch_shifter',
+  'player.startupAutoPlay': 'setting__play_startup_auto_play',
+  'player.togglePlayMethod': 'setting__sync_webdav_play_mode',
+  'player.volume': 'mini_player__volume',
+  'player.volumeNormalization': 'setting__play_volume_normalization_enable',
+  'player.waitPlayEndStop': 'play_timeout_end',
+  'plugin.useMirror': 'setting__plugins_mirror',
+  'search.isFocusSearchBox': 'setting__search_focus_search_box',
+  'search.isShowHistorySearch': 'setting__search_history',
+  'search.isShowHotSearch': 'setting__search_hot',
+  'theme.id': 'setting__basic_theme',
+  'tray.enable': 'setting__basic_to_tray',
+  'tray.themeId': 'setting__other_tray_theme',
+  'ui.ambientBackground': 'setting__advanced_background_enabled',
+  'ui.ambientBackgroundAutoContrast': 'setting__advanced_background_auto_contrast',
+  'ui.ambientBackgroundPlayDetailMask': 'setting__advanced_background_play_detail_mask',
+  'ui.ambientBackgroundQuality': 'setting__advanced_background_quality',
+  'ui.animationSpeed': 'setting__advanced_ui_anim_speed',
+  'ui.sidebar.locked': 'sidebar__lock',
+  'ui.sidebar.showHome': 'home',
+  'ui.sidebar.showSearch': 'search',
+  'ui.sidebar.showSongList': 'song_list',
+  'ui.sidebar.showLeaderboard': 'leaderboard',
+  'ui.sidebar.showList': 'my_list',
+  'ui.sidebar.order': 'sidebar__navigation',
+  'ui.sidebar.width': 'sidebar__resize',
+  'ui.smoothAnimation': 'setting__advanced_ui_smooth_anim',
+  'ui.windowControlStyle': 'setting__advanced_window_controls',
+  'ui.windowControlsEnabled': 'setting__advanced_window_controls_enabled',
+  'ui.windowControlsIconMode': 'setting__advanced_window_controls',
 }
+const settingOptions: Readonly<Partial<Record<string, Readonly<Partial<Record<string, string>>>>>> = {
+  'common.controlBtnPosition': { 'left': 'setting__basic_control_btn_position_left', 'right': 'setting__basic_control_btn_position_right' },
+  'common.fontSize': { '14': 'setting__basic_font_size_14px', '15': 'setting__basic_font_size_15px', '16': 'setting__basic_font_size_16px', '17': 'setting__basic_font_size_17px', '18': 'setting__basic_font_size_18px', '19': 'setting__basic_font_size_19px' },
+  'common.playBarProgressStyle': { 'full': 'setting__basic_playbar_progress_style_full', 'middle': 'setting__basic_playbar_progress_style_middle', 'mini': 'setting__basic_playbar_progress_style_mini' },
+  'common.sourceNameType': { 'alias': 'setting__basic_sourcename_alias', 'real': 'setting__basic_sourcename_real' },
+  'desktopLyric.direction': { 'horizontal': 'setting__desktop_lyric_direction_horizontal', 'vertical': 'setting__desktop_lyric_direction_vertical' },
+  'desktopLyric.scrollAlign': { 'center': 'setting__desktop_lyric_scroll_align_center', 'top': 'setting__desktop_lyric_scroll_align_top' },
+  'desktopLyric.style.align': { 'center': 'setting__desktop_lyric_align_center', 'left': 'setting__desktop_lyric_align_left', 'right': 'setting__desktop_lyric_align_right' },
+  'download.lrcFormat': { 'gbk': 'setting__download_lyric_format_gbk', 'utf8': 'setting__download_lyric_format_utf8' },
+  'list.addMusicLocationType': { 'bottom': 'setting__list_add_music_location_type_bottom', 'top': 'setting__list_add_music_location_type_top' },
+  'list.loadingMode': { 'immediate': 'setting__list_loading_mode_immediate', 'progressive': 'setting__list_loading_mode_progressive', 'together': 'setting__list_loading_mode_together' },
+  'playDetail.style.align': { 'center': 'setting__play_detail_align_center', 'left': 'setting__play_detail_align_left', 'right': 'setting__play_detail_align_right' },
+  'player.togglePlayMethod': { 'list': 'player__play_toggle_mode_list', 'listLoop': 'player__play_toggle_mode_list_loop', 'off': 'player__play_toggle_mode_off', 'random': 'player__play_toggle_mode_random', 'singleLoop': 'player__play_toggle_mode_single_loop' },
+  'tray.themeId': { '-1': 'setting__other_tray_theme_auto', '0': 'setting__other_tray_theme_native', '1': 'setting__other_tray_theme_origin', '2': 'setting__other_tray_theme_black' },
+  'ui.ambientBackgroundQuality': { 'full': 'setting__advanced_background_full', 'gentle': 'setting__advanced_background_gentle', 'static': 'setting__advanced_background_static' },
+  'ui.windowControlStyle': { 'default': 'setting__advanced_window_controls_default', 'traffic': 'setting__advanced_window_controls_traffic' },
+  'ui.windowControlsIconMode': { 'always': 'setting__advanced_window_controls_icon_always', 'hover': 'setting__advanced_window_controls_icon_hover' },
+}
+const settingName = (key: string) => {
+  const band = /^player\.soundEffect\.biquadFilter\.hz(\d+)$/.exec(key)
+  if (band) return t('player__sound_effect_biquad_filter') + ' · ' + band[1] + ' Hz'
+  const label = settingLabels[key]
+  return label ? t(label, { num: '' }).replace(/[:：]\s*%?$/, '').trim() : key
+}
+const settingValue = (key: string, value: string) => {
+  if (typeof appSetting[key as keyof LX.AppSetting] === 'boolean' && (value === 'true' || value === 'false')) return t(value === 'true' ? 'smart_playlist__yes' : 'smart_playlist__no')
+  const label = settingOptions[key]?.[value]
+  return label ? t(label) : value
+}
+const ignoredKeys = ref<string[]>([])
+const ignoreOpen = ref(false)
+const ignoreNotice = ref('')
+const allSettings = ref(false)
+void webdavIgnoredSettings().then(result => { ignoredKeys.value = result.keys }).catch(() => {})
+
 
 const conflictSides = ['local', 'remote'] as const
 const conflictOpen = ref(false)
@@ -212,6 +409,7 @@ const playlistMergeSummaryText = computed(() => {
   return summary ? t('setting__sync_webdav_playlist_auto_summary', summary) : ''
 })
 const choices = ref<LX.WebDAV.Resolution['selection']>({})
+const visibleSettingConflicts = computed(() => (preview.value?.settingConflicts ?? []).slice(0, allSettings.value ? undefined : 25))
 const playlistChoices = ref<Partial<Record<string, LX.WebDAV.ConflictSide>>>({})
 const conflictNotice = ref('')
 const playlistConflicts = computed(() => preview.value?.conflictSnapshot?.items.playlists ? preview.value.playlistConflicts ?? [] : [])
@@ -242,11 +440,41 @@ const closeConflicts = () => {
   conflictNotice.value = ''
 }
 const showConflicts = (result: LX.WebDAV.Result) => {
+  allSettings.value = false
   preview.value = !result.success && result.error !== 'conflict' && !result.conflictDetails ? undefined : result
   choices.value = {}
   playlistChoices.value = {}
   conflictOpen.value = true
   conflictNotice.value = result.success || result.error === 'conflict' ? '' : (describeFailures(result) ?? describeError(result))
+}
+const changeIgnored = async(key: string, ignored: boolean) => {
+  if (webdav.busy) return
+  webdav.busy = true
+  try {
+    const result = await webdavIgnoredSettings({ key, ignored })
+    ignoredKeys.value = result.keys
+    const update = (snapshot: LX.WebDAV.ConflictSnapshot | undefined | null) => {
+      if (!snapshot) return snapshot
+      const items = { ...snapshot.items }
+      delete items.settings
+      if (result.settings) items.settings = result.settings
+      return { ...snapshot, items }
+    }
+    webdav.pending = update(webdav.pending) ?? null
+    if (webdav.result) webdav.result = { ...webdav.result, conflictSnapshot: update(webdav.result.conflictSnapshot) ?? undefined }
+    if (preview.value) {
+      const snapshot = update(preview.value.conflictSnapshot)
+      preview.value = { ...preview.value, conflictSnapshot: snapshot ?? undefined, settingConflicts: result.rows }
+      delete choices.value.settings
+      if (!Object.keys(snapshot?.items ?? {}).length) conflictOpen.value = false
+    }
+    if (!ignoredKeys.value.length) ignoreOpen.value = false
+    ignoreNotice.value = ignored ? t('setting__sync_webdav_ignored_notice') : ''
+    conflictNotice.value = ignoreNotice.value
+  } catch {
+    ignoreNotice.value = t('setting__sync_webdav_error_local_error')
+    conflictNotice.value = ignoreNotice.value
+  } finally { webdav.busy = false }
 }
 const inspectConflicts = async() => {
   if (disabled.value || dirty.value || !canSync.value) return

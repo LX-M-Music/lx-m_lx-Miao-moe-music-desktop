@@ -1496,5 +1496,12 @@
   "setting__cookie_status_error": "Check failed (network). Click \"Test\" to retry.",
   "home2__state_checking": "Checking…",
   "home2__state_expired": "Expired",
-  "home2__state_error": "Check failed"
+  "home2__state_error": "Check failed",
+  "setting__sync_webdav_ignore": "Ignore",
+  "setting__sync_webdav_unignore": "Stop ignoring",
+  "setting__sync_webdav_ignored_count": "Ignored settings · {count}",
+  "setting__sync_webdav_ignore_scope": "Applies to all non-ignored system settings",
+  "setting__sync_webdav_expand_settings": "Show all",
+  "setting__sync_webdav_ignored_notice": "Ignored on this device only",
+  "setting__sync_webdav_play_mode": "Playback mode"
 }

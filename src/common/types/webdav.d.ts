@@ -11,6 +11,8 @@ declare namespace LX {
       local: string
       remote: string
     }
+    interface SettingConflict { key: string, local: string, remote: string }
+    interface IgnoreState { keys: string[], settings?: ConflictVersion, rows?: SettingConflict[] }
     interface ConflictSnapshot { identity: string, coupledDownloads?: boolean, items: Partial<Record<Section, ConflictVersion>> }
     interface Resolution {
       selection: Partial<Record<Section, ConflictSide>>
@@ -67,6 +69,7 @@ declare namespace LX {
       playlistsMerged?: boolean
       playlistConflicts?: PlaylistConflict[]
       playlistMergeSummary?: { added: number, removed: number }
+      settingConflicts?: SettingConflict[]
       conflictDetails?: Partial<Record<Section, { local: string[], remote: string[] }>>
       failures?: Array<{ sections: Section[], error: ErrorCode }>
       // eslint-disable-next-line @typescript-eslint/consistent-type-imports -- Keep this file an ambient namespace declaration.

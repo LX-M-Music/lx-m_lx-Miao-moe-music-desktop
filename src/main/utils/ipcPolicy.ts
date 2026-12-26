@@ -98,6 +98,7 @@ add('winMain_', 'webdav_action', v => oneOf('test', 'upload', 'download', 'sync'
   (shape({ operation: oneOf('test'), config: webdavTestConfig })(v) && Object.keys(v).length === 2) ||
   shape({ operation: oneOf('sync'), skipDownloadRestore: oneOf(true) })(v) ||
   shape({ operation: oneOf('resolve'), resolution: webdavResolution, skipDownloadRestore: optional(bool) })(v))
+add('winMain_', 'webdav_ignored_settings', v => v == null || shape({ key: str, ignored: bool })(v))
 add('winMain_', 'set_user_api', str)
 add('backup_', 'preview discard', str)
 checks.set('winMain_save_data', shape({ path: str }))

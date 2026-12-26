@@ -21,6 +21,8 @@ export const runWebDAV = async(operation: LX.WebDAV.Operation, resolution?: LX.W
   return rendererInvoke<LX.WebDAV.Request, LX.WebDAV.Result>(WIN_MAIN_RENDERER_EVENT_NAME.webdav_action, request)
 }
 export const getWebDAVLastResult = async() => rendererInvoke<LX.WebDAV.Result | null>(WIN_MAIN_RENDERER_EVENT_NAME.webdav_last_result)
+export const webdavIgnoredSettings = async(change?: { key: string, ignored: boolean }) =>
+  rendererInvoke<typeof change, LX.WebDAV.IgnoreState>(WIN_MAIN_RENDERER_EVENT_NAME.webdav_ignored_settings, change)
 
 export const getSetting = async() => {
   return rendererInvoke<LX.AppSetting>(CMMON_EVENT_NAME.get_app_setting)

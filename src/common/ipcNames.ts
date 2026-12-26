@@ -155,6 +155,7 @@ const modules = {
     open_api_action: 'open_api_action',
     sync_action: 'sync_action',
     webdav_action: 'webdav_action',
+    webdav_ignored_settings: 'webdav_ignored_settings',
     webdav_last_result: 'webdav_last_result',
     sync_get_server_devices: 'sync_get_server_devices',
     sync_remove_server_device: 'sync_remove_server_device',

@@ -1497,5 +1497,12 @@
   "setting__cookie_status_error": "检查失败（网络原因），可点「测试」重试",
   "home2__state_checking": "检查中…",
   "home2__state_expired": "登录已过期",
-  "home2__state_error": "检查失败"
+  "home2__state_error": "检查失败",
+  "setting__sync_webdav_ignore": "忽略",
+  "setting__sync_webdav_unignore": "取消忽略",
+  "setting__sync_webdav_ignored_count": "已忽略的设置 · {count} 项",
+  "setting__sync_webdav_ignore_scope": "应用于全部未忽略的系统设置",
+  "setting__sync_webdav_expand_settings": "展开全部",
+  "setting__sync_webdav_ignored_notice": "已忽略，仅本机生效",
+  "setting__sync_webdav_play_mode": "播放模式"
 }
