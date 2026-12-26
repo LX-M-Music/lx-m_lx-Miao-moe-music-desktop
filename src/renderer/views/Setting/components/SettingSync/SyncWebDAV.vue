@@ -60,7 +60,7 @@ import { formatError } from '@common/utils/errorMessage'
 import { computed, reactive, ref, watch } from '@common/utils/vueTools'
 import { appSetting } from '@renderer/store/setting'
 import { updateSetting } from '@renderer/utils/ipc'
-import { webdav, runWebDAVAction } from '@renderer/store/webdav'
+import { webdav, runWebDAVAction, webdavErrorMessage } from '@renderer/store/webdav'
 import { useI18n } from '@renderer/plugins/i18n'
 import { dialog } from '@renderer/plugins/Dialog'
 import SyncDiffPanel from '@renderer/components/common/SyncDiffPanel.vue'
@@ -88,7 +88,7 @@ const statusText = computed(() => {
   const result = webdav.result
   if (!result) return t('setting__sync_webdav_idle')
   if (!result.success) {
-    const message = t(`setting__sync_webdav_error_${result.error ?? 'local_error'}`)
+    const message = webdavErrorMessage(result)
     if (result.diagnostic) return formatError(result.diagnostic, message, 'WEBDAV_LOCAL_ERROR')
     return formatError({ code: result.statusCode ? `HTTP_${result.statusCode}` : `WEBDAV_${(result.error ?? 'local_error').toUpperCase()}`, message }, result.sections?.length ? sectionNames(result.sections) : '')
   }

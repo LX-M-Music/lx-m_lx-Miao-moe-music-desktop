@@ -26,7 +26,7 @@ declare namespace LX {
     }
 
     type ErrorCode = 'invalid_config' | 'disabled' | 'empty_selection' | 'busy' | 'network' | 'timeout'
-    | 'auth' | 'http' | 'invalid_data' | 'too_large' | 'redirect' | 'conflict' | 'remote_changed'
+    | 'auth' | 'http' | 'invalid_data' | 'too_large' | 'redirect' | 'conflict' | 'playlist_removals' | 'remote_changed'
     | 'local_changed' | 'missing_remote' | 'missing_sections' | 'missing_validator' | 'downloads_running' | 'local_error'
 
     interface Result {
@@ -38,6 +38,7 @@ declare namespace LX {
       error?: ErrorCode
       statusCode?: number
       diagnostic?: string
+      request?: string
       sections?: Section[]
       // eslint-disable-next-line @typescript-eslint/consistent-type-imports -- Keep this file an ambient namespace declaration.
       diff?: import('../syncDiff').SyncDiff

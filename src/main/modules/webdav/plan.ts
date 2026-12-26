@@ -1,6 +1,21 @@
 import { hash, isEmpty } from './data'
 import { WebDAVError } from './errors'
 
+// A Walnut scheduled backup can replace the whole cloud file without first
+// reading desktop edits. Its timestamp can be newer even when its songs are older.
+const removesPlaylistsOrSongs = (local: LX.Sync.List.ListData, remote: LX.Sync.List.ListData) => {
+  const losesSongs = (before: LX.Music.MusicInfo[], after: LX.Music.MusicInfo[]) => {
+    const ids = new Set(after.map(song => song.id))
+    return before.some(song => !ids.has(song.id))
+  }
+  if (losesSongs(local.defaultList, remote.defaultList) || losesSongs(local.loveList, remote.loveList)) return true
+  const incoming = new Map(remote.userList.map(list => [list.id, list.list]))
+  return local.userList.some(list => {
+    const next = incoming.get(list.id)
+    return !next || losesSongs(list.list, next)
+  })
+}
+
 export type Baseline = Partial<Record<LX.WebDAV.Section, { local: string, remote: string }>>
 
 export const planSync = (operation: Exclude<LX.WebDAV.Operation, 'test'>, local: LX.WebDAV.Data, remote: LX.WebDAV.Data, baseline: Baseline, sections: LX.WebDAV.Section[], hashes?: Baseline) => {
@@ -36,5 +51,8 @@ export const planSync = (operation: Exclude<LX.WebDAV.Operation, 'test'>, local:
   // Resolve every selected section before performing any writes.
   if (missing.length) throw new WebDAVError('missing_sections', missing)
   if (conflicts.length) throw new WebDAVError('conflict', conflicts)
+  if (operation === 'sync' && download.includes('playlists') && local.playlists && remote.playlists && removesPlaylistsOrSongs(local.playlists, remote.playlists)) {
+    throw new WebDAVError('playlist_removals', ['playlists'])
+  }
   return { upload, download }
 }

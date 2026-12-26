@@ -16,6 +16,11 @@ export const initWebDAVStatus = async() => {
   if (!webdav.busy && !webdav.result) webdav.result = result
 }
 
+export const webdavErrorMessage = (result: LX.WebDAV.Result) => {
+  const message = window.i18n.t(`setting__sync_webdav_error_${result.error ?? 'local_error'}`)
+  return result.request ? `${message}\n${result.request}` : message
+}
+
 export const runWebDAVAction = async(operation: LX.WebDAV.Operation) => {
   if (webdav.busy) return
   webdav.busy = true
@@ -38,6 +43,6 @@ export const runWebDAVAction = async(operation: LX.WebDAV.Operation) => {
   } finally {
     webdav.busy = false
     webdav.operation = null
-    if (webdav.result) finishSync(key, webdav.result.success ? undefined : { code: `WEBDAV_${webdav.result.error?.toUpperCase()}`, message: webdav.result.diagnostic ?? window.i18n.t(`setting__sync_webdav_error_${webdav.result.error ?? 'local_error'}`) }, operation === 'test' ? undefined : webdav.result.lastSuccess)
+    if (webdav.result) finishSync(key, webdav.result.success ? undefined : { code: `WEBDAV_${webdav.result.error?.toUpperCase()}`, message: webdav.result.diagnostic ?? webdavErrorMessage(webdav.result) }, operation === 'test' ? undefined : webdav.result.lastSuccess)
   }
 }

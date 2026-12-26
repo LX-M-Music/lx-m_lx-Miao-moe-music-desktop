@@ -65,12 +65,20 @@ const validPlaylists = (value: unknown): value is LX.Sync.List.ListData => {
   })
 }
 
-// Mobile clients omit optional playlist metadata; SQLite restores missing columns as null.
-// Compare the same representation so a restart does not look like a playlist edit.
+// Compare only the playlist columns SQLite persists. Mobile-only metadata (e.g.
+// Walnut's origin) is kept in the wire document, not in the desktop baseline.
+const desktopSongs = (songs: LX.Music.MusicInfo[]) => songs.map(({ id, name, singer, source, interval, meta }) => {
+  const stored = { id, name, singer, source, interval: interval ?? null, meta }
+  return stored as LX.Music.MusicInfo
+})
+
 export const normalizePlaylists = (playlists: LX.Sync.List.ListData): LX.Sync.List.ListData => ({
-  ...playlists,
+  defaultList: desktopSongs(playlists.defaultList),
+  loveList: desktopSongs(playlists.loveList),
   userList: playlists.userList.map(list => ({
-    ...list,
+    id: list.id,
+    name: list.name,
+    list: desktopSongs(list.list),
     locationUpdateTime: list.locationUpdateTime ?? null,
     source: list.source ?? undefined,
     sourceListId: list.sourceListId ?? undefined,

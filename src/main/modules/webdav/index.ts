@@ -20,6 +20,17 @@ let cached: { identity: string, file: RemoteFile, snapshot: LX.WebDAV.Snapshot, 
 let mobileCached: { identity: string, remoteFile: RemoteFile, parsed: ReturnType<typeof parseMobilePlaylists> } | undefined
 export const getWebDAVLastResult = (): LX.WebDAV.Result | null => getStore('webdav').get<LX.WebDAV.Result>('lastResult') ?? null
 
+const backupLocal = async(data: LX.WebDAV.Data) => {
+  const name = 'webdav-local-backup'
+  const latest = getStore(name)
+  if (latest.get('updatedAt')) {
+    const previous = getStore(name + '-1')
+    if (previous.get('updatedAt')) await getStore(name + '-2').override(previous.snapshot())
+    await previous.override(latest.snapshot())
+  }
+  await latest.override({ type: 'lx-music-webdav', version: 1, updatedAt: Date.now(), data })
+}
+
 const applyLocal = async(data: LX.WebDAV.Data, sections: LX.WebDAV.Section[], revision: string, checkSettings: () => void, localPlaylists?: LX.Sync.List.ListData) => withStoreExclusive(async() => {
   checkSettings()
   const restoreData = data.playlists && localPlaylists ? { ...data, playlists: retainPrivatePlaylists(data.playlists, localPlaylists) } : data
@@ -56,15 +67,30 @@ export const runWebDAV = async(operation: LX.WebDAV.Operation): Promise<LX.WebDA
     if (operation !== 'test' && !settings['sync.webdav.enable']) throw new WebDAVError('disabled')
     const config = { url: settings['sync.webdav.url'], username: settings['sync.webdav.username'], password: settings['sync.webdav.password'], directory: settings['sync.webdav.directory'] }
     const client = createClient(config)
-    const mobileClient = createClient({ ...config, directory: settings['sync.webdav.playlistsDirectory'] }, 'playlists.json')
+    const mobileConfig = { ...config, directory: settings['sync.webdav.playlistsDirectory'] }
+    const mobileClient = createClient(mobileConfig, 'playlists.json')
+    const readPlaylists = async(previous?: RemoteFile) => {
+      const file = await mobileClient.read(previous)
+      // Keep the canonical file's validators separate from those of the read-only alias.
+      const source = file.content == null ? await createClient(mobileConfig, 'lists.json').read() : file
+      return { file, source }
+    }
+    const sections = selectedSections(settings)
+    const primarySections = sections.filter(section => section !== 'playlists')
+    const syncPlaylists = sections.includes('playlists')
     if (operation === 'test') {
-      if (selectedSections(settings).some(section => section !== 'playlists') || !settings['sync.webdav.playlists']) await client.test()
-      if (settings['sync.webdav.playlists']) await mobileClient.test()
+      if (primarySections.length || !syncPlaylists) await client.test()
+      if (syncPlaylists) await mobileClient.test()
+      // Exercise the real transfers as well as the tiny write probe. A new, empty
+      // target is valid. Never restore, migrate or advance a baseline during a test.
+      const mobile = syncPlaylists ? await readPlaylists() : undefined
+      if (mobile?.source.content != null) parseMobilePlaylists(mobile.source.content)
+      if (primarySections.length || (mobile && mobile.source.content == null)) {
+        const remote = await client.read()
+        if (remote.content != null) validateData(parseSnapshot(remote.content).data, mobile?.source.content == null ? sections : primarySections)
+      }
     } else {
-      const sections = selectedSections(settings)
       if (!sections.length) throw new WebDAVError('empty_selection')
-      const primarySections = sections.filter(section => section !== 'playlists')
-      const syncPlaylists = sections.includes('playlists')
       const storage = getStore('webdav')
       const identity = hash([client.identity, mobileClient.identity])
       const cacheIdentity = hash([client.identity, settings['sync.webdav.password']])
@@ -79,9 +105,10 @@ export const runWebDAV = async(operation: LX.WebDAV.Operation): Promise<LX.WebDA
       validateData(sharedRaw, sections)
       const local = normalizeData(sharedRaw, sections)
       const localHashes = Object.fromEntries(sections.map(section => [section, hash(local[section])]))
-      const mobileFile = syncPlaylists ? await mobileClient.read(mobileCached?.remoteFile) : undefined
-      const mobileParsed = mobileFile?.unchanged && mobileCached ? mobileCached.parsed : mobileFile?.content == null ? undefined : parseMobilePlaylists(mobileFile.content)
-      if (mobileFile && mobileParsed) mobileCached = { identity: mobileCacheIdentity, remoteFile: mobileFile, parsed: mobileParsed }
+      const mobile = syncPlaylists ? await readPlaylists(mobileCached?.remoteFile) : undefined
+      const mobileFile = mobile?.file
+      const mobileParsed = mobileFile?.unchanged && mobileCached ? mobileCached.parsed : mobile?.source.content == null ? undefined : parseMobilePlaylists(mobile.source.content)
+      if (mobileFile?.content != null && mobileParsed) mobileCached = { identity: mobileCacheIdentity, remoteFile: mobileFile, parsed: mobileParsed }
       else if (mobileFile) mobileCached = undefined
       const readPrimary = primarySections.length > 0 || (syncPlaylists && !mobileParsed)
       const remoteFile: RemoteFile = readPrimary ? await client.read(cached?.file) : { content: null }
@@ -110,7 +137,7 @@ export const runWebDAV = async(operation: LX.WebDAV.Operation): Promise<LX.WebDA
       const hashes: Baseline = Object.fromEntries(sections.map(section => [section, { local: localHashes[section], remote: remoteHashes[section]! }]))
       let plan: ReturnType<typeof planSync>
       try { plan = planSync(operation, local, remoteData, previous, sections, hashes) } catch (error) {
-        if (error instanceof WebDAVError && error.code === 'conflict' && local.playlists && remoteData.playlists) result.diff = playlistDiff(local.playlists, remoteData.playlists)
+        if (error instanceof WebDAVError && (error.code === 'conflict' || error.code === 'playlist_removals') && local.playlists && remoteData.playlists) result.diff = playlistDiff(local.playlists, remoteData.playlists)
         throw error
       }
       const settingHash = hash(local.settings)
@@ -123,12 +150,12 @@ export const runWebDAV = async(operation: LX.WebDAV.Operation): Promise<LX.WebDA
         if (await global.lx.worker.dbService.webdavRevision(sections) !== captured.revision) throw new WebDAVError('local_changed')
       }
       await checkLocal()
-      if (plan.download.length) await getStore('webdav-local-backup').override({ type: 'lx-music-webdav', version: 1, updatedAt: Date.now(), data: Object.fromEntries(plan.download.map(section => [section, section === 'settings' ? local.settings : raw[section]])) })
-      const playlistUpload = syncPlaylists && (plan.upload.includes('playlists') || (!mobileParsed && remoteData.playlists !== undefined) || mobileParsed?.containsPrivate)
+      if (plan.download.length) await backupLocal(Object.fromEntries(plan.download.map(section => [section, section === 'settings' ? local.settings : raw[section]])))
+      const playlistUpload = syncPlaylists && (plan.upload.includes('playlists') || (mobileFile?.content == null && remoteData.playlists !== undefined) || mobileParsed?.containsPrivate)
       if (playlistUpload) {
-        const content = buildMobilePlaylists(mobileParsed?.file, (plan.upload.includes('playlists') ? local.playlists : remoteData.playlists)!)
-        const file = await mobileClient.write(JSON.stringify(content), mobileFile!)
-        mobileCached = { identity: mobileCacheIdentity, remoteFile: file, parsed: parseMobilePlaylists(JSON.stringify(content)) }
+        const content = JSON.stringify(buildMobilePlaylists(mobileParsed?.file, (plan.upload.includes('playlists') ? local.playlists : remoteData.playlists)!))
+        const file = await mobileClient.write(content, mobileFile!)
+        mobileCached = { identity: mobileCacheIdentity, remoteFile: file, parsed: parseMobilePlaylists(content) }
         result.uploaded.push('playlists')
       }
       const primaryUpload = plan.upload.filter(section => section !== 'playlists')
@@ -158,7 +185,8 @@ export const runWebDAV = async(operation: LX.WebDAV.Operation): Promise<LX.WebDA
   } catch (error) {
     if (error instanceof WebDAVError) {
       result.error = error.code; result.sections = error.sections; result.statusCode = error.statusCode
-      if (error.cause) result.diagnostic = errorForTransport(error.cause).message
+      if (error.request) result.request = error.request
+      else if (error.cause) result.diagnostic = errorForTransport(error.cause).message
     } else {
       // Worker exceptions cross IPC as a readable code prefix.
       const { code } = getErrorInfo(error)
