@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto'
 import { WebDAVError } from './errors'
 
 const MAX_BYTES = 32 * 1024 * 1024
-const IDLE_TIMEOUT = 30_000
+const IDLE_TIMEOUT = 15_000
 const TRANSFER_LIMIT = 10 * 60_000
 const retryDelay = async() => new Promise<void>(resolve => setTimeout(resolve, 1000))
 const FILE_NAME = 'lx-music-sync.json'
@@ -39,7 +39,8 @@ export const resolveConfig = (config: LX.WebDAV.Config, fileName = FILE_NAME) =>
   const directories = parts.map((_, index) => new URL(parts.slice(0, index + 1).map(encodeURIComponent).join('/') + '/', base))
   const directory = directories[directories.length - 1] ?? base
   if (![FILE_NAME, 'playlists.json', 'lists.json'].includes(fileName)) throw new WebDAVError('invalid_config')
-  return { base, directories, directory, file: new URL(fileName, directory) }
+  const file = new URL(fileName, directory)
+  return { base, directories, directory, file, identity: `${file.href}\n${config.username}` }
 }
 
 export const createClient = (config: LX.WebDAV.Config, fileName = FILE_NAME) => {
@@ -132,79 +133,109 @@ export const createClient = (config: LX.WebDAV.Config, fileName = FILE_NAME) => 
     return response
   }
 
+  const transient = (error: unknown) => error instanceof WebDAVError && (
+    error.code === 'network' || error.code === 'timeout' ||
+    (error.code === 'http' && [408, 423, 429, 500, 502, 503, 504].includes(error.statusCode ?? 0))
+  )
+
   const expectStatus = (response: Response, statuses: number[]) => {
     if (!statuses.includes(response.status)) throw new WebDAVError('http', undefined, response.status)
   }
 
+  const checkedRequest = async(method: string, url: URL, statuses: number[], body = '', headers: Record<string, string> = {}, retry = true) => {
+    const send = async() => {
+      const response = await request(method, url, body, headers)
+      expectStatus(response, statuses)
+      return response
+    }
+    const started = Date.now()
+    try {
+      return await send()
+    } catch (error) {
+      if (!retry || !transient(error) || Date.now() - started >= TRANSFER_LIMIT) throw error
+      if (error instanceof WebDAVError && error.statusCode === 423) await retryDelay()
+      return send()
+    }
+  }
+
   const checkDirectory = async(url: URL) => {
-    const response = await request('PROPFIND', url, '<?xml version="1.0" encoding="utf-8"?><d:propfind xmlns:d="DAV:"><d:prop><d:resourcetype/></d:prop></d:propfind>', {
+    const response = await checkedRequest('PROPFIND', url, [207], '<?xml version="1.0" encoding="utf-8"?><d:propfind xmlns:d="DAV:"><d:prop><d:resourcetype/></d:prop></d:propfind>', {
       Depth: '0',
       'Content-Type': 'application/xml; charset=utf-8',
     })
-    expectStatus(response, [207])
     if (!/<(?:[\w.-]+:)?collection(?:\s[^>]*)?\s*\/?\s*>/.test(response.body)) throw new WebDAVError('invalid_config')
   }
 
   const ensureDirectory = async() => {
     await checkDirectory(paths.base)
     for (const directory of paths.directories) {
-      const response = await request('MKCOL', directory)
-      expectStatus(response, [201, 405])
+      const response = await checkedRequest('MKCOL', directory, [201, 405])
       if (response.status == 405) await checkDirectory(directory)
     }
   }
 
-  const read = async(previous?: RemoteFile, retry = true): Promise<RemoteFile> => {
+  const readFile = async(url: URL, previous?: RemoteFile, retry = true): Promise<RemoteFile> => {
     const headers: Record<string, string> = {}
     if (previous?.content != null) {
       if (previous.etag) headers['If-None-Match'] = previous.etag
       else if (previous.lastModified) headers['If-Modified-Since'] = previous.lastModified
     }
-    const started = Date.now()
-    let response: Response
-    try {
-      response = await request('GET', paths.file, '', headers)
-      expectStatus(response, [200, 304, 404])
-    } catch (error) {
-      if (!retry || !(error instanceof WebDAVError) || Date.now() - started >= TRANSFER_LIMIT ||
-          !(error.code === 'timeout' || error.code === 'network' || [408, 423, 502, 503, 504].includes(error.statusCode ?? 0))) throw error
-      await retryDelay()
-      return read(previous, false)
-    }
+    const response = await checkedRequest('GET', url, [200, 304, 404], '', headers, retry)
     if (response.status === 304 && previous?.content != null) return { ...previous, etag: response.headers.etag ?? previous.etag, lastModified: response.headers['last-modified'] ?? previous.lastModified, unchanged: true }
     if (response.status == 404) return { content: null }
     expectStatus(response, [200])
     return { content: response.body, etag: response.headers.etag, lastModified: response.headers['last-modified'] }
   }
 
+  const putFile = async(url: URL, content: string, previous: RemoteFile, contentType: string, checkCurrent?: () => Promise<void>) => {
+    const headers: Record<string, string> = { 'Content-Type': contentType }
+    if (previous.content == null) headers['If-None-Match'] = '*'
+    else if (previous.etag && !previous.etag.startsWith('W/')) headers['If-Match'] = previous.etag
+    else if (previous.lastModified) headers['If-Unmodified-Since'] = previous.lastModified
+    else throw new WebDAVError('missing_validator')
+    const send = async() => {
+      const response = await request('PUT', url, content, headers)
+      expectStatus(response, [200, 201, 204])
+      return { content, etag: response.headers.etag, lastModified: response.headers['last-modified'] }
+    }
+    try {
+      return await send()
+    } catch (error) {
+      if (!transient(error)) throw error
+      try {
+        const current = await readFile(url, undefined, false).catch(() => { throw error })
+        if (current.content === content) return current
+        if (current.content !== previous.content ||
+          (current.content != null && (previous.etag && !previous.etag.startsWith('W/')
+            ? current.etag !== previous.etag : current.lastModified !== previous.lastModified))) throw new WebDAVError('remote_changed')
+        if (error instanceof WebDAVError && error.statusCode === 423) await retryDelay()
+        await checkCurrent?.()
+        try {
+          return await send()
+        } catch (retryError) {
+          // A retry 412 cannot disprove the first, uncertain PUT.
+          throw retryError instanceof WebDAVError && retryError.code === 'remote_changed' ? error : retryError
+        }
+      } catch (uncertain) {
+        // The first PUT may already have committed; do not discard recovery evidence.
+        const original = uncertain instanceof WebDAVError ? uncertain : new WebDAVError('local_error', undefined, undefined, uncertain)
+        const failure = new WebDAVError(original.code, original.sections, original.statusCode, original.cause, true)
+        failure.request = original.request
+        throw failure
+      }
+    }
+  }
+
   return {
-    identity: `${paths.file.href}\n${config.username}`,
-    read,
-    async write(content: string, previous: RemoteFile) {
-      const headers: Record<string, string> = { 'Content-Type': 'application/json; charset=utf-8' }
+    identity: paths.identity,
+    directory: paths.directory.href,
+    read: (previous?: RemoteFile) => readFile(paths.file, previous),
+    async write(content: string, previous: RemoteFile, checkCurrent?: () => Promise<void>) {
       if (previous.content == null) {
         await ensureDirectory()
-        headers['If-None-Match'] = '*'
-      } else if (previous.etag && !previous.etag.startsWith('W/')) headers['If-Match'] = previous.etag
-      else if (previous.lastModified) headers['If-Unmodified-Since'] = previous.lastModified
-      else throw new WebDAVError('missing_validator')
-      let response: Response
-      try {
-        response = await request('PUT', paths.file, content, headers)
-        if (response.status === 423) {
-          await retryDelay()
-          response = await request('PUT', paths.file, content, headers)
-        }
-        expectStatus(response, [200, 201, 204])
-      } catch (error) {
-        if (!(error instanceof WebDAVError) || !(error.code === 'timeout' || error.code === 'network' || [408, 502, 503, 504].includes(error.statusCode ?? 0))) throw error
-        // A lost acknowledgement is ambiguous. Never replay the PUT or use a cached 304.
-        const actual = await read(undefined, false).catch(() => null)
-        if (actual?.content === content) return actual
-        if (actual && actual.content !== previous.content) throw new WebDAVError('remote_changed')
-        throw error
+        await checkCurrent?.()
       }
-      return { content, etag: response.headers.etag, lastModified: response.headers['last-modified'] }
+      return putFile(paths.file, content, previous, 'application/json; charset=utf-8', checkCurrent)
     },
     async test() {
       await ensureDirectory()
@@ -212,13 +243,11 @@ export const createClient = (config: LX.WebDAV.Config, fileName = FILE_NAME) => 
       const content = randomUUID()
       let created = false
       try {
-        expectStatus(await request('PUT', probe, content, { 'If-None-Match': '*', 'Content-Type': 'text/plain' }), [200, 201, 204])
+        await putFile(probe, content, { content: null }, 'text/plain')
         created = true
-        const response = await request('GET', probe)
-        expectStatus(response, [200])
-        if (response.body != content) throw new WebDAVError('invalid_data')
+        if ((await readFile(probe)).content != content) throw new WebDAVError('invalid_data')
       } finally {
-        if (created) expectStatus(await request('DELETE', probe), [200, 204, 404])
+        if (created) await checkedRequest('DELETE', probe, [200, 204, 404])
       }
     },
   }

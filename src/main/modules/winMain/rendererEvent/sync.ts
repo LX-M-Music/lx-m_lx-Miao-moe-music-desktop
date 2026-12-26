@@ -18,7 +18,11 @@ import { getWebDAVLastResult, runWebDAV } from '@main/modules/webdav'
 let selectModeListenr: ((mode: LX.Sync.ModeTypes[keyof LX.Sync.ModeTypes] | null) => void) | null = null
 
 export default () => {
-  mainHandle<LX.WebDAV.Operation, LX.WebDAV.Result>(WIN_MAIN_RENDERER_EVENT_NAME.webdav_action, async({ params }) => runWebDAV(params))
+  mainHandle<LX.WebDAV.Request, LX.WebDAV.Result>(WIN_MAIN_RENDERER_EVENT_NAME.webdav_action, async({ params }) => {
+    if (typeof params === 'string') return runWebDAV(params)
+    if (params.operation === 'test') return runWebDAV('test', undefined, false, params.config)
+    return runWebDAV(params.operation, params.operation === 'resolve' ? params.resolution : undefined, params.skipDownloadRestore)
+  })
   mainHandle<LX.WebDAV.Result | null>(WIN_MAIN_RENDERER_EVENT_NAME.webdav_last_result, async() => getWebDAVLastResult())
   mainHandle<LX.Sync.SyncServiceActions, any>(WIN_MAIN_RENDERER_EVENT_NAME.sync_action, async({ params: data }) => {
     switch (data.action) {

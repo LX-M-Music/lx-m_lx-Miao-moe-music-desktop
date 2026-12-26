@@ -8,7 +8,18 @@ import type { WindowState } from '@common/config'
 
 type RemoveListener = () => void
 
-export const runWebDAV = async(operation: LX.WebDAV.Operation) => rendererInvoke<LX.WebDAV.Operation, LX.WebDAV.Result>(WIN_MAIN_RENDERER_EVENT_NAME.webdav_action, operation)
+export const runWebDAV = async(operation: LX.WebDAV.Operation, resolution?: LX.WebDAV.Resolution, skipDownloadRestore = false, testConfig?: LX.WebDAV.ConnectionConfig) => {
+  let request: LX.WebDAV.Request
+  if (operation === 'resolve') {
+    if (!resolution) throw new Error('WEBDAV_INVALID_CONFIG')
+    request = { operation, resolution, skipDownloadRestore }
+  } else if (operation === 'test' && testConfig) {
+    request = { operation, config: testConfig }
+  } else {
+    request = operation === 'sync' && skipDownloadRestore ? { operation, skipDownloadRestore: true } : operation
+  }
+  return rendererInvoke<LX.WebDAV.Request, LX.WebDAV.Result>(WIN_MAIN_RENDERER_EVENT_NAME.webdav_action, request)
+}
 export const getWebDAVLastResult = async() => rendererInvoke<LX.WebDAV.Result | null>(WIN_MAIN_RENDERER_EVENT_NAME.webdav_last_result)
 
 export const getSetting = async() => {

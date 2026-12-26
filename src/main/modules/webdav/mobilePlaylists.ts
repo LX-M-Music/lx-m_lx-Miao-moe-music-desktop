@@ -32,14 +32,11 @@ export const parseMobilePlaylists = (content: string) => {
   return { file, playlists: normalizePlaylists(playlists), containsPrivate: file.data.userList.some(list => isPrivatePlaylistId(list?.id)) }
 }
 
-// Retain mobile-only fields such as artists, alias and releaseDate on matching
-// songs. Never bring removed songs back by copying the previous array wholesale.
-const mobileSongs = (previous: LX.Music.MusicInfo[] | undefined, songs: LX.Music.MusicInfo[]) => {
-  if (!previous?.length) return songs
-  const metadata = new Map(previous.map(song => [song.id, song]))
-  return songs.map(song => {
-    const old = metadata.get(song.id)
-    return old?.source === song.source ? { ...old, ...song } : song
+const restoreTrackExtensions = (current: LX.Music.MusicInfo[], previous?: LX.Music.MusicInfo[]) => {
+  const existing = new Map(previous?.map(track => [track.id, track]))
+  return current.map(track => {
+    const old = existing.get(track.id)
+    return old?.source === track.source ? { ...old, ...track } : track
   })
 }
 
@@ -47,10 +44,16 @@ export const buildMobilePlaylists = (previous: MobilePlaylistFile | undefined, p
   const data = sharedPlaylistData(playlists)
   validateData({ playlists: data }, ['playlists'])
   if (previous?.lastModified === Number.MAX_SAFE_INTEGER) throw new WebDAVError('invalid_data', ['playlists'])
-  const metadata = new Map(previous?.data.userList.map(list => [list.id, list]))
+  const existing = new Map(previous?.data.userList.map(list => [list.id, list]))
   const userList = data.userList.map(list => {
-    const old = metadata.get(list.id)
-    return { ...old, ...list, list: mobileSongs(old?.list, list.list) }
+    const prior = existing.get(list.id)
+    return {
+      ...prior,
+      ...list,
+      source: list.source,
+      sourceListId: list.sourceListId,
+      list: restoreTrackExtensions(list.list, prior?.list),
+    }
   })
   return {
     ...previous,
@@ -58,8 +61,8 @@ export const buildMobilePlaylists = (previous: MobilePlaylistFile | undefined, p
     lastModified: Math.max(Date.now(), (previous?.lastModified ?? 0) + 1),
     data: {
       ...previous?.data,
-      defaultList: mobileSongs(previous?.data.defaultList, data.defaultList),
-      loveList: mobileSongs(previous?.data.loveList, data.loveList),
+      defaultList: restoreTrackExtensions(data.defaultList, previous?.data.defaultList),
+      loveList: restoreTrackExtensions(data.loveList, previous?.data.loveList),
       userList,
       tempList: previous?.data.tempList ?? [],
     },
