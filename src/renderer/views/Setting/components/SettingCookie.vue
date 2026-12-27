@@ -22,7 +22,7 @@ dd
       )
       svg-icon.help-icon(name="help-circle-outline" :aria-label="[$t('setting__cookie_sync_play_history_tip'), $t('setting__cookie_sync_play_history_unsupported')].join(String.fromCharCode(10))")
     .p.gap-top.setting-actions
-      base-btn.btn(min :disabled="syncing" @click="handleSyncNow") {{ syncing ? $t('setting__cookie_sync_now_running') : $t('setting__cookie_sync_now') }}
+      base-btn.btn(min :disabled="syncing || qqDraft != null" @click="handleSyncNow") {{ syncing ? $t('setting__cookie_sync_now_running') : $t('setting__cookie_sync_now') }}
       span(v-if="syncTip" :style="{ color: syncError ? 'var(--color-font-label)' : 'var(--color-primary)', fontSize: '12px' }") {{ syncTip }}
 
 dd(v-for="item in sources" :key="item.id" :data-setting-search="`setting__cookie_source_${item.id}`")
@@ -31,7 +31,7 @@ dd(v-for="item in sources" :key="item.id" :data-setting-search="`setting__cookie
     .p
       textarea(
         :class="$style.cookieInput"
-        :value="appSetting[item.settingKey]"
+        :value="item.id === 'tx' ? qqDraft ?? appSetting[item.settingKey] : appSetting[item.settingKey]"
         :placeholder="item.placeholder"
         rows="3"
         spellcheck="false"
@@ -41,9 +41,9 @@ dd(v-for="item in sources" :key="item.id" :data-setting-search="`setting__cookie
     .p.setting-actions
       base-btn.btn(min :disabled="loginBusy(item.id)" @click="handleLogin(item, 'embedded')") {{ loginMode(item.id) === 'embedded' ? $t('setting__cookie_login_running') : $t('home2__login_embedded') }}
       base-btn.btn(min :disabled="loginMode(item.id) === 'browser'" @click="handleLogin(item, 'browser')") {{ loginMode(item.id) === 'browser' ? $t('setting__cookie_login_running') : $t('home2__login_browser') }}
-      base-btn.btn(min :disabled="testStates[item.id]?.busy || loginBusy(item.id) || syncing" @click="handleTestPlaylists(item.id)") {{ testStates[item.id]?.busy ? $t('setting__cookie_test_running') : $t('setting__cookie_test') }}
+      base-btn.btn(min :disabled="testStates[item.id]?.busy || loginBusy(item.id) || syncing || (item.id === 'tx' && qqDraft != null)" @click="handleTestPlaylists(item.id)") {{ testStates[item.id]?.busy ? $t('setting__cookie_test_running') : $t('setting__cookie_test') }}
       base-btn.btn(min :disabled="loginBusy(item.id)" @click="handleClear(item.id)") {{ $t('setting__cookie_clear') }}
-      span(v-if="appSetting[item.settingKey]" :style="{ color: cookieStateColor(item.id), fontSize: '12px' }")
+      span(v-if="item.id === 'tx' || appSetting[item.settingKey]" :style="{ color: cookieStateColor(item.id), fontSize: '12px' }")
         | {{ cookieStateText(item.id) }}
       span(v-if="loginTip(item.id)" :style="{ color: loginError(item.id) ? 'var(--color-font-label)' : 'var(--color-primary)', fontSize: '12px' }") {{ loginTip(item.id) }}
     p(v-if="testStates[item.id]?.tip" role="status" :style="{ color: testStates[item.id].error ? 'var(--color-font-label)' : 'var(--color-primary)', fontSize: '12px' }") {{ testStates[item.id].tip }}
@@ -51,6 +51,7 @@ dd(v-for="item in sources" :key="item.id" :data-setting-search="`setting__cookie
 </template>
 
 <script>
+import { normalizeQQWebCookie } from '@common/qqWebCookie'
 import { formatError } from '@common/utils/errorMessage'
 import { reactive, ref, onMounted, onBeforeUnmount } from '@common/utils/vueTools'
 import { useI18n } from '@renderer/plugins/i18n'
@@ -61,7 +62,7 @@ import {
 } from '@renderer/utils/cookieManager'
 import { checkCookiePlaylists, syncAllPlaylists, syncCookiePlaylists } from '@renderer/utils/cookieSync'
 import { clearPlatformLoginState, loginPlatform, platformLoginStates } from '@renderer/store/platformLogin'
-import { accountStatus, checkAccount, refreshLoginStatus } from '@renderer/store/loginStatus'
+import { accountStatus, checkAccount, loginStatus, qqLoginVersion, refreshLoginStatus } from '@renderer/store/loginStatus'
 
 export default {
   name: 'SettingCookie',
@@ -77,10 +78,13 @@ export default {
     ]
 
     const isValid = (id) => isCookieValid(id)
+    const qqDraft = ref()
+    const stateFor = id => id === 'tx' ? (qqDraft.value == null ? loginStatus.tx : 'checking') : accountStatus[id]?.status
 
     // 真实有效性状态（对齐 LX-X 手机版）：调用平台接口实测，结果按 Cookie 指纹缓存在 accountStatus
     const cookieStateText = (id) => {
-      const status = accountStatus[id]?.status
+      const status = stateFor(id)
+      if (id === 'tx') return t(`home2__state_${status}`)
       switch (status) {
         case 'checking': return t('setting__cookie_status_checking')
         case 'valid': return t('setting__cookie_status_valid')
@@ -92,9 +96,9 @@ export default {
       }
     }
     const cookieStateColor = (id) => {
-      const status = accountStatus[id]?.status
+      const status = stateFor(id)
       if (status == 'valid' || status == 'checking') return 'var(--color-primary)'
-      if (status == 'expired' || status == 'invalid') return 'var(--color-warning)'
+      if (status == 'expired' || status == 'invalid' || status == 'incomplete') return 'var(--color-warning)'
       return 'var(--color-font-label)'
     }
 
@@ -117,6 +121,10 @@ export default {
     onBeforeUnmount(() => {
       for (const timer of checkTimers.values()) clearTimeout(timer)
       checkTimers.clear()
+      if (cookieSaveTimers.has('cookie.tx')) {
+        clearTimeout(cookieSaveTimers.get('cookie.tx'))
+        void saveQQDraft(qqDraft.value).catch(() => {})
+      }
     })
 
     const testStates = reactive({})
@@ -128,11 +136,13 @@ export default {
       const state = reactive({ busy: true, tip: '', error: false })
       testStates[id] = state
       const cookie = appSetting[`cookie.${id}`]
+      const version = qqLoginVersion.value
+      const stillCurrent = () => testStates[id] === state && (id === 'tx' ? qqLoginVersion.value === version : appSetting[`cookie.${id}`] === cookie)
       try {
         const result = await checkCookiePlaylists(id)
+        if (!stillCurrent()) return
         // 同步真实状态缓存，状态文字与测试结果保持一致
         void checkAccount(id, true)
-        if (testStates[id] !== state || appSetting[`cookie.${id}`] !== cookie) return
         const message = t(`setting__cookie_test_${result.status}`, { count: String(result.listCount) })
         const failure = result.status === 'failed' && result.message
           ? result.message
@@ -143,30 +153,41 @@ export default {
           error: result.status !== 'success',
         }
       } catch (error) {
-        if (testStates[id] !== state || appSetting[`cookie.${id}`] !== cookie) return
+        if (!stillCurrent()) return
         testStates[id] = { busy: false, tip: formatError(error, t('setting__cookie_test_failed'), 'COOKIE_LOAD_FAILED'), error: true }
+      } finally {
+        if (testStates[id] === state) resetTest(id)
       }
     }
 
     const cookieSaveTimers = new Map()
+    const saveQQDraft = async(value) => {
+      try {
+        await updateSetting({ 'cookie.tx': normalizeQQWebCookie(value) })
+      } finally {
+        if (qqDraft.value === value && !cookieSaveTimers.has('cookie.tx')) qqDraft.value = undefined
+      }
+    }
 
     const saveCookie = (key, value) => {
       const timer = cookieSaveTimers.get(key)
       if (timer) clearTimeout(timer)
       cookieSaveTimers.set(key, setTimeout(() => {
         cookieSaveTimers.delete(key)
-        void updateSetting({ [key]: value.trim() })
+        if (key === 'cookie.tx') void saveQQDraft(value).catch(() => {})
+        else void updateSetting({ [key]: value.trim() })
       }, 400))
     }
 
     const handleCookieChange = (id, value) => {
       const item = sources.find(s => s.id === id)
       if (!item) return
-      appSetting[item.settingKey] = value
+      if (id === 'tx') qqDraft.value = value
+      else appSetting[item.settingKey] = value
       clearPlatformLoginState(id)
       resetTest(id)
       saveCookie(item.settingKey, value)
-      scheduleCheck(id)
+      if (id !== 'tx') scheduleCheck(id)
     }
 
     const handleClear = async(id) => {
@@ -182,7 +203,8 @@ export default {
         clearTimeout(checkTimer)
         checkTimers.delete(id)
       }
-      appSetting[item.settingKey] = ''
+      if (id === 'tx') qqDraft.value = undefined
+      else appSetting[item.settingKey] = ''
       clearPlatformLoginState(id)
       resetTest(id)
       await updateSetting({ [item.settingKey]: '' })
@@ -192,7 +214,7 @@ export default {
 
     const loginMode = (id) => platformLoginStates[id]?.mode
     const loginBusy = (id) => !!loginMode(id)
-    const loginTip = (id) => platformLoginStates[id]?.error || (platformLoginStates[id]?.success ? t('setting__cookie_login_done') : '')
+    const loginTip = (id) => platformLoginStates[id]?.error || (id !== 'tx' && platformLoginStates[id]?.success ? t('setting__cookie_login_done') : '')
     const loginError = (id) => !!platformLoginStates[id]?.error
 
     const handleLogin = async(item, mode) => {
@@ -201,7 +223,8 @@ export default {
         if (timer) {
           clearTimeout(timer)
           cookieSaveTimers.delete(item.settingKey)
-          await updateSetting({ [item.settingKey]: appSetting[item.settingKey].trim() })
+          if (item.id === 'tx') await saveQQDraft(qqDraft.value)
+          else await updateSetting({ [item.settingKey]: appSetting[item.settingKey].trim() })
         }
         const loginResult = await loginPlatform(item.id, mode)
         if (!loginResult) return
@@ -277,6 +300,7 @@ export default {
     return {
       appSetting,
       updateSetting,
+      qqDraft,
       sources,
       isValid,
       cookieStateText,

@@ -1,4 +1,5 @@
 import { reactive } from '@common/utils/vueTools'
+import { normalizeQQWebCookie } from '@common/qqWebCookie'
 import { formatError } from '@common/utils/errorMessage'
 import { isCookieValid, type CookieSource } from '@renderer/utils/cookieManager'
 import { cancelLoginCookieEmbedded, loginCookie, loginCookieEmbedded, type CookieLoginResult } from '@renderer/utils/ipc'
@@ -32,8 +33,9 @@ export const loginPlatform = async(source: CookieSource, mode: PlatformLoginMode
       if (task.superseded || tasks.get(source) !== task) return
       if (!isCookieValid(source, result.cookie)) throw new Error('[COOKIE_LOGIN_INVALID] 未获取到完整登录信息，请重新登录')
       const key = COOKIE_SETTING_KEYS[source]
+      if (source === 'tx') result.cookie = normalizeQQWebCookie(result.cookie)
       await updateSetting({ [key]: result.cookie })
-      appSetting[key] = result.cookie
+      if (source !== 'tx') appSetting[key] = result.cookie
       refreshLoginStatus()
       state.success = true
       return result

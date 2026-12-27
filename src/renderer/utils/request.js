@@ -42,10 +42,10 @@ const buildHttpPromose = (url, options) => {
   obj.promise = new Promise((resolve, reject) => {
     obj.cancelFn = reject
     // 使用 if，避免生产构建内联 debugRequest 后与上一行拼接成 reject(false)。
-    if (debugRequest) console.log(`\n---send request------${url}------------`)
+    if (debugRequest && !options.sensitive) console.log(`\n---send request------${url}------------`)
     fetchData(url, options.method, options, (err, resp, body) => {
       // options.isShowProgress && window.api.hideProgress()
-      if (debugRequest) {
+      if (debugRequest && !options.sensitive) {
         console.log(`\n---response------${url}------------`)
         console.log(body)
       }
@@ -249,7 +249,7 @@ const fetchData = async(url, method, {
   try {
     throwIfRequestCancelled(signal)
     // console.log(url, options)
-    if (debugRequest) console.log('---start---', url)
+    if (debugRequest && !options.sensitive) console.log('---start---', url)
     headers = Object.assign({}, headers)
     if (headers[bHh]) {
       const path = url.replace(/^https?:\/\/[\w.:]+\//, '/')

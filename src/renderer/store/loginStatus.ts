@@ -1,12 +1,13 @@
-import { reactive } from '@common/utils/vueTools'
+import { reactive, ref } from '@common/utils/vueTools'
+import type { QQLoginSnapshot, QQLoginState } from '@common/qqWebCookie'
 import { COOKIE_SOURCES, hasCookie, isCookieValid, type CookieSource } from '@renderer/utils/cookieManager'
 import { updateSetting, appSetting } from '@renderer/store/setting'
-import { checkCookiePlaylists } from '@renderer/utils/cookieSync'
+import { checkCookiePlaylists } from '@renderer/utils/cookiePlaylistApi'
 
 /**
  * 各平台登录状态
  *
- * 两层状态：
+ * QQ 登录由主进程校验并推送快照。其他平台保留两层状态。
  * - loginStatus（启发式）：基于已保存 Cookie 的字段级校验，同步计算，用于即时渲染
  *   - valid:   Cookie 存在且包含平台必需的登录字段
  *   - invalid: Cookie 存在但缺少必需字段（过期或复制不完整）
@@ -22,7 +23,9 @@ import { checkCookiePlaylists } from '@renderer/utils/cookieSync'
  *   - error:     网络等原因检查失败（不代表 Cookie 无效）
  */
 
-export type LoginState = 'valid' | 'invalid' | 'none'
+export type LoginState = QQLoginState | 'invalid'
+export const qqLoginVersion = ref(-1)
+let qqSequence = -1
 
 export type AccountState = 'none' | 'unchecked' | 'checking' | 'valid' | 'expired' | 'invalid' | 'error'
 
@@ -55,8 +58,16 @@ export const accountStatus = reactive<Record<CookieSource, AccountInfo>>({
   mg: { status: 'none' },
 })
 
+export const applyQQLoginSnapshot = ({ state, version, sequence }: QQLoginSnapshot) => {
+  if (sequence <= qqSequence) return
+  qqSequence = sequence
+  loginStatus.tx = state
+  qqLoginVersion.value = version
+}
+
 export const refreshLoginStatus = () => {
   for (const source of COOKIE_SOURCES) {
+    if (source === 'tx') continue
     loginStatus[source] = !hasCookie(source) ? 'none' : (isCookieValid(source) ? 'valid' : 'invalid')
     // 启发式结果同步到真实状态层：未实测前以字段级结果预填充
     const account = accountStatus[source]
@@ -93,6 +104,7 @@ const getCookie = (source: CookieSource) => appSetting[COOKIE_SETTING_KEYS[sourc
 
 /** 实测单个平台的 Cookie 有效性（Cookie 未变化时直接返回缓存结果） */
 export const checkAccount = async(source: CookieSource, force = false): Promise<void> => {
+  if (source === 'tx') return
   const cookie = getCookie(source).trim()
   if (!cookie) {
     accountStatus[source] = { status: 'none' }
@@ -136,6 +148,6 @@ export const checkAccount = async(source: CookieSource, force = false): Promise<
 }
 
 /** 实测所有已保存 Cookie 的平台（启动 / 打开登录弹窗时调用） */
-export const checkAllAccounts = (force = false): Promise<void> => {
-  return Promise.all(COOKIE_SOURCES.map(source => checkAccount(source, force).catch(() => {}))).then(() => {})
+export const checkAllAccounts = async(force = false): Promise<void> => {
+  await Promise.allSettled(COOKIE_SOURCES.map(async source => checkAccount(source, force)))
 }

@@ -38,7 +38,6 @@ export class MusicFreeManager {
     return this.exclusive(async() => {
       const records = this.records()
       const previous = records.find(item => item.id === id)
-      if (!previous && records.length >= 40) throw sourceError('MUSICFREE_PLUGIN_LIMIT', '最多导入 40 个 MusicFree 音源')
       const record: MusicFreeRecord = { ...metadata, id, script: script.replace(/^\uFEFF/, ''), enabled: previous?.enabled ?? true, variables: previous?.variables ?? {}, ...(sourceUrl ? { sourceUrl } : {}) }
       await this.store.set('plugins', [...records.filter(item => item.id !== id), record])
       return publicPlugin(record)
