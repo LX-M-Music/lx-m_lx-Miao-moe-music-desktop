@@ -12,13 +12,13 @@ import {
   removeServerDevice,
 } from '@main/modules/sync'
 import { sendEvent } from '../main'
-import { getWebDAVLastResult, runWebDAV, runPrivateWebDAV } from '@main/modules/webdav'
+import { getWebDAVLastResult, runWebDAV } from '@main/modules/webdav'
 
 
 let selectModeListenr: ((mode: LX.Sync.ModeTypes[keyof LX.Sync.ModeTypes] | null) => void) | null = null
 
 export default () => {
-  mainHandle<LX.WebDAV.Operation | LX.WebDAV.PrivateAction, LX.WebDAV.Result | LX.WebDAV.PrivateResult>(WIN_MAIN_RENDERER_EVENT_NAME.webdav_action, async({ params }) => typeof params === 'string' ? runWebDAV(params) : runPrivateWebDAV(params))
+  mainHandle<LX.WebDAV.Operation, LX.WebDAV.Result>(WIN_MAIN_RENDERER_EVENT_NAME.webdav_action, async({ params }) => runWebDAV(params))
   mainHandle<LX.WebDAV.Result | null>(WIN_MAIN_RENDERER_EVENT_NAME.webdav_last_result, async() => getWebDAVLastResult())
   mainHandle<LX.Sync.SyncServiceActions, any>(WIN_MAIN_RENDERER_EVENT_NAME.sync_action, async({ params: data }) => {
     switch (data.action) {

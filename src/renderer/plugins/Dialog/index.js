@@ -9,10 +9,11 @@ const defaultOptions = {
   cancelButtonText: '',
   confirmButtonText: '',
   selection: false,
+  buttons: null,
 }
 
 export const dialog = function(options) {
-  const { message, showCancel, cancelButtonText, confirmButtonText, teleport, selection } =
+  const { message, showCancel, cancelButtonText, confirmButtonText, teleport, selection, buttons } =
     Object.assign({}, defaultOptions, typeof options == 'string' ? { message: options } : options || {})
   return new Promise((resolve, reject) => {
     let app = createApp(Dialog, {
@@ -32,6 +33,10 @@ export const dialog = function(options) {
     instance.confirmButtonText = confirmButtonText
     instance.teleport = teleport
     instance.selection = selection
+    // Optional custom action buttons: [{ text, value, disabled? }]. When set,
+    // they replace the default confirm/cancel buttons and dialog() resolves
+    // with the clicked button's value (false when closed via backdrop/escape).
+    instance.buttons = Array.isArray(buttons) ? buttons : []
 
     // 挂载
     document.getElementById('container').appendChild(instance.$el)
@@ -44,6 +49,11 @@ export const dialog = function(options) {
     instance.handleComfirm = () => {
       instance.visible = false
       resolve(true)
+    }
+
+    instance.handleAction = (button) => {
+      instance.visible = false
+      resolve(button?.value)
     }
   })
 }

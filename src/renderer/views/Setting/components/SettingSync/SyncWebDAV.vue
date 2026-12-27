@@ -31,6 +31,7 @@
           @update:model-value="updateOption('sync.webdav.' + section, $event)"
         />
       </div>
+      <p class="p small" :class="$style.warning">{{ $t('setting__sync_webdav_plain_tip') }}</p>
 
       <div class="p">
         <base-checkbox id="setting_sync_webdav_auto" :disabled="disabled" :model-value="appSetting['sync.webdav.autoSync']" :label="$t('setting__sync_webdav_auto')" @update:model-value="updateOption('sync.webdav.autoSync', $event)" />
@@ -51,7 +52,6 @@
         <span v-if="!webdav.busy && webdav.result">{{ $t('setting__sync_webdav_last_time', { time: lastTime }) }}</span>
       </div>
       <SyncDiffPanel :diff="webdav.result?.diff" :title="$t('setting__sync_webdav_diff_title')" />
-      <PrivateWebDAV :disabled="disabled || dirty || !appSetting['sync.webdav.enable']" />
     </div>
   </dd>
 </template>
@@ -65,10 +65,9 @@ import { webdav, runWebDAVAction, webdavErrorMessage } from '@renderer/store/web
 import { useI18n } from '@renderer/plugins/i18n'
 import { dialog } from '@renderer/plugins/Dialog'
 import SyncDiffPanel from '@renderer/components/common/SyncDiffPanel.vue'
-import PrivateWebDAV from './PrivateWebDAV.vue'
 
 const t = useI18n()
-const sections = ['playlists', 'downloadHistory', 'downloadTasks', 'settings', 'dislike'] as const
+const sections = ['playlists', 'downloadHistory', 'downloadTasks', 'settings', 'cookies', 'userApi', 'musicfree', 'dislike'] as const
 const connectionKeys = ['url', 'username', 'password', 'directory', 'playlistsDirectory'] as const
 const form = reactive({ url: '', username: '', password: '', directory: '', playlistsDirectory: '' })
 for (const key of connectionKeys) watch(() => appSetting[`sync.webdav.${key}`], value => { form[key] = value }, { immediate: true })
@@ -165,6 +164,7 @@ const run = async(operation: LX.WebDAV.Operation) => {
   gap: 8px 16px;
   margin-bottom: 8px;
 }
+.warning { margin-top: 0; line-height: 1.6; }
 .automatic { font-size: 13px; }
 .interval { width: 65px; }
 .status {

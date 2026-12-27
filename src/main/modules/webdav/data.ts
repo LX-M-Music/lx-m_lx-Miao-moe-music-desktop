@@ -3,11 +3,23 @@ import defaultSetting from '@common/defaultSetting'
 import { LIST_IDS, QUALITYS } from '@common/constants'
 import { WebDAVError } from './errors'
 import { isMusicFreeSource } from '@common/musicFree'
+import { COOKIE_PLATFORMS, normalizeCookies, normalizeMusicFreeRecords, normalizeUserApis } from './portableData'
 
-export const SECTIONS: LX.WebDAV.Section[] = ['playlists', 'downloadHistory', 'downloadTasks', 'settings', 'dislike']
+export const SECTIONS: LX.WebDAV.Section[] = ['playlists', 'downloadHistory', 'downloadTasks', 'settings', 'cookies', 'userApi', 'musicfree', 'dislike']
 export const selectedSections = (setting: LX.AppSetting) => SECTIONS.filter(section => setting[`sync.webdav.${section}`])
 const isRecord = (value: unknown): value is Record<string, unknown> => value != null && typeof value == 'object' && !Array.isArray(value)
 const finite = (value: unknown): value is number => typeof value == 'number' && Number.isFinite(value)
+
+// Local account values live in the app setting store (and its credential vault).
+// The WebDAV section is a standalone copy; settings never carries these keys.
+export const readCookieValues = (setting: Partial<LX.AppSetting>): LX.WebDAV.Cookies => Object.fromEntries(COOKIE_PLATFORMS.map(platform => [platform, setting[`cookie.${platform}`] ?? ''])) as unknown as LX.WebDAV.Cookies
+export const cookieSettingValues = (cookies: LX.WebDAV.Cookies): Partial<LX.AppSetting> => Object.fromEntries(COOKIE_PLATFORMS.map(platform => [`cookie.${platform}`, cookies[platform]])) as Partial<LX.AppSetting>
+// The cookie section is authoritative for cookie.* keys even if a (validated)
+// settings section somehow carried one; portableSettings normally strips them.
+export const mergeDownloadedSettings = (settings: Partial<LX.AppSetting> | undefined, cookies: LX.WebDAV.Cookies | undefined): Partial<LX.AppSetting> | undefined => {
+  if (!settings && !cookies) return undefined
+  return { ...(settings ?? {}), ...(cookies ? cookieSettingValues(cookies) : {}) }
+}
 
 const deviceSettings = new Set([
   'version', 'common.apiSource', 'common.isAgreePact', 'common.windowSizeId',
@@ -127,6 +139,10 @@ const validDownloads = (value: unknown, completed: boolean): value is LX.Downloa
   })
 }
 
+const checkPortable = (validate: () => unknown) => {
+  try { validate(); return true } catch { return false }
+}
+
 export const validateData = (data: LX.WebDAV.Data, sections: LX.WebDAV.Section[]) => {
   for (const section of sections) {
     const value = data[section]
@@ -141,6 +157,11 @@ export const validateData = (data: LX.WebDAV.Data, sections: LX.WebDAV.Section[]
         if (valid) portableSettings(value as Partial<LX.AppSetting>)
         break
       case 'dislike': valid = typeof value == 'string'; break
+      // Accounts and sources are validated by rebuilding them from an allowlist.
+      // Scripts are only checked as text and are never evaluated while syncing.
+      case 'cookies': valid = checkPortable(() => normalizeCookies(value)); break
+      case 'userApi': valid = checkPortable(() => normalizeUserApis(value)); break
+      case 'musicfree': valid = checkPortable(() => normalizeMusicFreeRecords(value)); break
     }
     if (!valid) throw new WebDAVError('invalid_data', [section])
   }
@@ -170,6 +191,9 @@ export const normalizeData = (data: LX.WebDAV.Data, sections: LX.WebDAV.Section[
       case 'settings': result.settings = portableSettings(data.settings!); break
       case 'downloadHistory': result.downloadHistory = portableDownloads(data.downloadHistory!); break
       case 'downloadTasks': result.downloadTasks = portableDownloads(data.downloadTasks!); break
+      case 'cookies': result.cookies = normalizeCookies(data.cookies!); break
+      case 'userApi': result.userApi = normalizeUserApis(data.userApi!); break
+      case 'musicfree': result.musicfree = normalizeMusicFreeRecords(data.musicfree!); break
       default: Object.assign(result, { [section]: data[section] }); break
     }
   }
@@ -184,6 +208,7 @@ export const isEmpty = (section: LX.WebDAV.Section, data: LX.WebDAV.Data) => {
     return !lists.defaultList.length && !lists.loveList.length && !lists.userList.length
   }
   if (section == 'settings') return hash(value) == hash(portableSettings(defaultSetting))
+  if (section == 'cookies') return COOKIE_PLATFORMS.every(platform => !(value as LX.WebDAV.Cookies)[platform])
   if (Array.isArray(value) || typeof value == 'string') return !value.length
   return false
 }

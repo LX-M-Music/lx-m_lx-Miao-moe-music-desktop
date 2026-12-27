@@ -17,6 +17,7 @@ import { qualityList } from '..'
 import { isMusicFreeSource } from '@common/musicFree'
 import { isQmcStreamUrl, qmcStreamExtensionOf } from '@common/qmc'
 import { isEphemeralMusicUrl } from '@renderer/core/music/utils'
+import { getDownloadLoadBalancePool, getDownloadLoadBalanceUrl } from '@renderer/core/downloadLoadBalance'
 import { proxyCallback } from '@renderer/worker/utils'
 import { arrPush, arrUnshift, joinPath } from '@renderer/utils'
 import { DOWNLOAD_STATUS } from '@common/constants'
@@ -259,10 +260,20 @@ const handleError = (info: LX.Download.ListItem, error: any, kind?: DownloadFail
   void stopRun(info).finally(checkStartTask).catch(console.error)
 }
 const getUrl = async(info: LX.Download.ListItem, run: DownloadRun, refresh = false) => {
-  const url = await withRequestDeadline(30000, async() => {
+  const musicInfo = info.metadata.musicInfo
+  const loadBalancePoolSize = musicInfo.meta.toggleMusicInfo ? 0 : getDownloadLoadBalancePool(musicInfo.source).length
+  const url = await withRequestDeadline(loadBalancePoolSize ? 30000 + loadBalancePoolSize * 10000 : 30000, async() => {
     const alternate = info.metadata.musicInfo.meta.toggleMusicInfo
     if (alternate) {
       try { return await getMusicUrl({ musicInfo: alternate, quality: info.metadata.quality, isRefresh: refresh, allowToggleSource: false }) } catch { throwIfRequestCancelled() }
+    }
+    if (loadBalancePoolSize) {
+      const balancedUrl = await getDownloadLoadBalanceUrl({ musicInfo, quality: info.metadata.quality }).catch(error => {
+        throwIfRequestCancelled()
+        console.warn('[download load balance] fallback to current source:', error instanceof Error ? error.message : error)
+        return null
+      })
+      if (balancedUrl) return balancedUrl
     }
     return getMusicUrl({ musicInfo: info.metadata.musicInfo, quality: info.metadata.quality, isRefresh: refresh, allowToggleSource: appSetting['download.isUseOtherSource'] })
   }, run.controller.signal)

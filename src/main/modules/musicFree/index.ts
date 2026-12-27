@@ -1,6 +1,6 @@
 import { ipcMain } from 'electron'
 import { mainHandle, mainOn } from '@common/mainIpc'
-import { MUSIC_FREE_IPC as channels, type MusicFreeImportResult } from '@common/musicFree'
+import { MUSIC_FREE_IPC as channels, type MusicFreeImportResult, type MusicFreePlugin, type MusicFreeRecord } from '@common/musicFree'
 import { errorForTransport, formatError } from '@common/utils/errorMessage'
 import { validateIpcValue } from '@main/utils/ipcPolicy'
 import getStore from '@main/utils/store'
@@ -11,6 +11,36 @@ import { MusicFreeManager } from './manager'
 import { registerSourceUpdates } from '../userApi/updates'
 import { protectedMusicFreeStore } from './store'
 import { callMusicFreeRuntime, createMusicFreeRuntime, MUSIC_FREE_SANDBOX_URL, type MusicFreeRuntime } from './runtime'
+import { normalizeMusicFreeRecords } from './sync'
+import { safeSourceUrl } from '@common/userApiUpdates'
+
+// WebDAV sync helpers. The implementation is registered by the app's module
+// initializer below (it needs the manager/runtimes created there).
+let listRecordsForSyncImpl: (() => Promise<MusicFreeRecord[]>) | undefined
+let replaceRecordsForSyncImpl: ((records: MusicFreeRecord[]) => Promise<void>) | undefined
+let setSourceUrlImpl: ((id: string, url: string) => Promise<MusicFreePlugin[]>) | undefined
+
+// Full records including plaintext variables and scripts, read through the
+// protected store (variables are decrypted there). Never executes a script.
+export const listMusicFreeRecordsForSync = async(): Promise<MusicFreeRecord[]> => {
+  if (!listRecordsForSyncImpl) throw new Error('MusicFree 模块尚未初始化')
+  return listRecordsForSyncImpl()
+}
+
+// Validate + fully replace every MusicFree record. Old sandbox runtimes are
+// disposed so neither a running provider nor a pending call keeps the old
+// script; the next call/list uses the new records. Does not execute scripts.
+export const replaceMusicFreeRecordsForSync = async(records: MusicFreeRecord[]): Promise<void> => {
+  if (!replaceRecordsForSyncImpl) throw new Error('MusicFree 模块尚未初始化')
+  await replaceRecordsForSyncImpl(records)
+}
+
+// Update (or clear, with '') the stored source URL of one MusicFree record.
+// The caller has already validated that the URL is a public HTTPS update URL.
+export const setMusicFreeSourceUrl = async(id: string, url: string): Promise<MusicFreePlugin[]> => {
+  if (!setSourceUrlImpl) throw new Error('MusicFree 模块尚未初始化')
+  return setSourceUrlImpl(id, url)
+}
 
 export default () => {
   let manager: MusicFreeManager
@@ -31,6 +61,26 @@ export default () => {
     return runtime
   }
   const invalidate = (id: string) => { for (const [key, runtime] of runtimes) if (key.endsWith(':' + id)) { runtime.dispose(); runtimes.delete(key) } }
+  // A full replacement invalidates every runtime (including removed sources).
+  const invalidateAll = () => {
+    for (const [key, runtime] of runtimes) { runtimes.delete(key); runtime.dispose() }
+    wake()
+  }
+  listRecordsForSyncImpl = async() => getManager().listRecordsForSync().map(record => {
+    if (!record.sourceUrl) return record
+    try { return { ...record, sourceUrl: safeSourceUrl(record.sourceUrl) } } catch {
+      // Legacy link that is no longer acceptable: omit only the link so the
+      // complete record can still be synced and validated.
+      const { sourceUrl: _sourceUrl, ...rest } = record
+      return rest
+    }
+  })
+  replaceRecordsForSyncImpl = async(records) => {
+    const normalized = normalizeMusicFreeRecords(records)
+    await getManager().replaceRecords(normalized)
+    invalidateAll()
+  }
+  setSourceUrlImpl = async(id, url) => getManager().setSourceUrl(id, url)
   const runtimeFor = async(owner: Electron.WebContents, id: string) => {
     const record = getManager().get(id)
     if (!record.enabled) throw sourceError('MUSICFREE_DISABLED', '此 MusicFree 音源已停用')

@@ -2,22 +2,43 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { getDownloadQualityOptions, getUnconfirmedQualities } from '../src/renderer/components/common/downloadQuality.js'
 
-test('combine compact lists and indexed qualities without duplicates', () => {
-  const info = { meta: {
-    qualitys: [{ type: '128k' }, { type: '320k' }],
-    _qualitys: { '320k': { size: '6 MB' }, flac: { size: '21 MB' }, hires: { size: '72 MB' }, wav: {} },
-  } }
+test('declared source tiers are all offered and metadata only fills sizes', () => {
+  const info = {
+    meta: {
+      qualitys: [{ type: '128k' }, { type: '320k' }],
+      _qualitys: { '320k': { size: '6 MB' }, flac: { size: '21 MB' }, hires: { size: '72 MB' }, wav: {} },
+    },
+  }
   const declared = ['hires', 'flac', '128k', '320k', 'atmos', 'atmos']
   const options = getDownloadQualityOptions(info, declared)
-  assert.deepEqual(options.map(item => item.type), ['128k', '320k', 'flac', 'hires'])
-  assert.equal(options[1].size, '6 MB')
-  assert.deepEqual(getUnconfirmedQualities(declared, options), ['atmos'])
+  assert.deepEqual(options.map(item => item.type), ['128k', '320k', 'flac', 'hires', 'atmos'])
+  assert.deepEqual(options.map(item => item.size), [null, '6 MB', '21 MB', '72 MB', null])
+  assert.deepEqual(getUnconfirmedQualities(declared, options), [])
 })
 
-test('do not offer unconfirmed tiers as verified on detailed tracks', () => {
-  const declared = ['128k', '320k', 'flac', 'hires', 'atmos', 'atmos_plus', 'master']
+test('declared tiers stay selectable even when detailed metadata only has low tiers', () => {
+  const declared = ['128k', '320k', 'flac', 'flac24bit', 'hires', 'atmos', 'atmos_plus', 'master']
   const options = getDownloadQualityOptions({ meta: { _full: true, _qualitys: { flac: {}, '320k': {}, '128k': {} } } }, declared)
-  assert.deepEqual(options.map(item => item.type), ['128k', '320k', 'flac'])
-  assert.deepEqual(getUnconfirmedQualities(declared, options), ['hires', 'atmos', 'atmos_plus', 'master'])
+  assert.deepEqual(options.map(item => item.type), ['128k', '320k', 'flac', 'flac24bit', 'hires', 'atmos', 'atmos_plus', 'master'])
+  assert.deepEqual(getUnconfirmedQualities(declared, options), [])
   assert.deepEqual(getDownloadQualityOptions({}, []), [])
+  assert.deepEqual(getDownloadQualityOptions({}, undefined), [])
+})
+
+test('metadata tiers that the source did not declare are not offered', () => {
+  const info = {
+    meta: {
+      qualitys: [{ type: '128k', size: '3 MB' }, { type: '320k', size: '9 MB' }, { type: 'flac', size: '25 MB' }],
+      _qualitys: { '128k': { size: '3 MB' }, '320k': { size: '9 MB' }, flac: { size: '25 MB' } },
+    },
+  }
+  const options = getDownloadQualityOptions(info, ['128k', 'flac', 'not-a-quality'])
+  assert.deepEqual(options.map(item => item.type), ['128k', 'flac'])
+  assert.deepEqual(options.map(item => item.size), ['3 MB', '25 MB'])
+})
+
+test('empty or missing source declarations keep the old empty result', () => {
+  assert.deepEqual(getDownloadQualityOptions({}, []), [])
+  assert.deepEqual(getDownloadQualityOptions({ meta: { _qualitys: { flac: { size: '1 MB' } } } }, []), [])
+  assert.deepEqual(getUnconfirmedQualities([], []), [])
 })

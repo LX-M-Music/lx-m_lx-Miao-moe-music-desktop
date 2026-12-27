@@ -144,8 +144,11 @@ export const onUpdateDownloaded = (listener: LX.IpcRendererEventListenerParams<{
 }
 
 
-export const importUserApi = async(fileText: string) => {
-  return rendererInvoke<string, LX.UserApi.ImportUserApi>(WIN_MAIN_RENDERER_EVENT_NAME.import_user_api, fileText)
+export const importUserApi = async(fileText: string, sourceUrl?: string) => {
+  // Link imports send the original link so main can persist it on the source
+  // record. Local-file imports keep the legacy plain-string payload.
+  const payload = sourceUrl ? { script: fileText, sourceUrl } : fileText
+  return rendererInvoke<string | { script: string, sourceUrl?: string }, LX.UserApi.ImportUserApi>(WIN_MAIN_RENDERER_EVENT_NAME.import_user_api, payload)
 }
 export const setUserApi = async(source: LX.UserApi.UserApiSetApiParams): Promise<void> => {
   return rendererInvoke<LX.UserApi.UserApiSetApiParams>(WIN_MAIN_RENDERER_EVENT_NAME.set_user_api, source)
@@ -171,10 +174,11 @@ export const onUserApiStatus = (listener: LX.IpcRendererEventListenerParams<LX.U
 export const getUserApiList = async() => {
   return rendererInvoke<LX.UserApi.UserApiInfo[]>(WIN_MAIN_RENDERER_EVENT_NAME.get_user_api_list)
 }
-export const sendUserApiRequest = async({ requestKey, data }: LX.UserApi.UserApiRequestParams): Promise<any> => {
+export const sendUserApiRequest = async({ requestKey, data, apiId }: LX.UserApi.UserApiRequestParams): Promise<any> => {
   return rendererInvoke(WIN_MAIN_RENDERER_EVENT_NAME.request_user_api, {
     requestKey,
     data,
+    ...(apiId != null ? { apiId } : {}),
   })
 }
 export const createQmcStream = async(data: QmcStreamInput): Promise<string> => {

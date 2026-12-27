@@ -6,6 +6,9 @@ import { setUserApi as setUserApiAction } from '@renderer/utils/ipc'
 import { isMusicFreeSource } from '@common/musicFree'
 
 export const providerStatus = reactive(new Map<string, LX.UserApi.UserApiStatus>())
+// Extra custom sources loaded only for download load balancing report their
+// capabilities here; they are not used for playback/API routing.
+export const loadBalanceProviderStatus = reactive(new Map<string, LX.UserApi.UserApiStatus>())
 let revision = 0
 
 export const finishApiInit = () => {
@@ -32,6 +35,7 @@ export const setUserApi = async(force = false) => {
     })
   }
   providerStatus.clear()
+  loadBalanceProviderStatus.clear()
   userApi.apis = {}
   userApi.status = false
   userApi.message = 'initing'

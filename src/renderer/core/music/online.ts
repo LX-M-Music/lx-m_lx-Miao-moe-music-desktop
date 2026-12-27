@@ -98,7 +98,7 @@ export const getMusicUrl = async({ musicInfo, quality, isRefresh, allowToggleSou
 
   // 先按候选音质顺序探测缓存，命中即可直接播放（无需等待音源初始化）
   if (!isRefresh && !isMusicFreeSource(currentMusicInfo.source)) {
-    for (const itemQuality of getTryQualityList(quality ?? appSetting['player.playQuality'], currentMusicInfo, quality != null)) {
+    for (const itemQuality of getTryQualityList(quality ?? appSetting['player.playQuality'], currentMusicInfo)) {
       const cachedUrl = await getStoreMusicUrl(currentMusicInfo, itemQuality)
       if (cachedUrl && !isEphemeralMusicUrl(cachedUrl)) {
         setLastTryQuality(currentMusicInfo.id, itemQuality)

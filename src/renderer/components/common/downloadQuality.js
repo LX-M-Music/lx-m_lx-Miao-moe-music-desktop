@@ -8,6 +8,9 @@ const EXTRA_QUALITYS = new Set(['hires', 'atmos', 'atmos_plus', 'master'])
 export const isExtraDownloadQuality = type => EXTRA_QUALITYS.has(type)
 const HIGH_QUALITYS = new Set(['flac24bit', ...EXTRA_QUALITYS])
 const OLD_WY_QUALITY_ORDER = ['128k', '320k', 'flac', 'flac24bit']
+const QUALITY_DOWNGRADE_ORDER = [...QUALITY_ORDER].reverse()
+// 与 core/music/utils.ts 的 TRY_QUALITYS_LIST 保持同一顺序：从用户选择档位开始逐级降级。
+const TRY_QUALITYS_ORDER = ['master', 'atmos_plus', 'atmos', 'hires', 'flac24bit', 'flac', '320k']
 
 // Older artist lists contain each chargeInfoList rate followed by every higher rate
 // because the singer parser's switch fell through. Recover the original rates only
@@ -42,38 +45,85 @@ export const mergeMatchedSearchQuality = (musicInfo, searchList) => {
 }
 
 export const getDownloadQualityOptions = (musicInfo, sourceQualityList) => {
-  const rawQualitys = Array.isArray(musicInfo.meta?.qualitys) ? musicInfo.meta.qualitys : []
+  const declared = Array.isArray(sourceQualityList) ? sourceQualityList : []
+  const supported = new Set(declared)
+  const rawQualitys = Array.isArray(musicInfo?.meta?.qualitys) ? musicInfo.meta.qualitys : []
   const songQualitys = rawQualitys.length
     ? recoverOldWyArtistQualitys(musicInfo, rawQualitys)
-    : Object.entries(musicInfo.meta?._qualitys || {}).map(([type, detail]) => ({ type, size: detail?.size ?? null }))
-  const supported = new Set(sourceQualityList)
+    : Object.entries(musicInfo?.meta?._qualitys || {}).map(([type, detail]) => ({ type, size: detail?.size ?? null }))
   const options = new Map()
   for (const quality of songQualitys) {
     if (!supported.has(quality.type) || !QUALITY_ORDER.includes(quality.type)) continue
-    const item = { ...quality, size: quality.size || musicInfo.meta?._qualitys?.[quality.type]?.size || null }
+    const item = { ...quality, size: quality.size || musicInfo?.meta?._qualitys?.[quality.type]?.size || null }
     const previous = options.get(quality.type)
     if (!previous || (!previous.size && item.size)) options.set(quality.type, item)
   }
 
-  // 部分列表只在按档位索引的字段中返回详细音质，数组仍是精简版。
+  // 自定义源声明的 qualitys 就是能力清单：声明过且在下载档位表内的全部可选，
+  // 不再要求歌曲元数据里也出现该档位。元数据只用于补充已有的大小等信息。
   for (const type of supported) {
     if (!QUALITY_ORDER.includes(type) || options.has(type)) continue
-    const detail = musicInfo.meta?._qualitys?.[type]
-    if (detail) options.set(type, { type, size: detail.size || null })
+    const detail = musicInfo?.meta?._qualitys?.[type]
+    options.set(type, { type, size: detail?.size || null })
   }
-  if (!musicInfo.meta?._full && songQualitys.some(quality => quality.type == 'flac24bit')) {
-    // 未补全时沿用旧规则：有 24bit 标记就展示音源声明的高档位。
-    for (const type of sourceQualityList) {
-      if (!EXTRA_QUALITYS.has(type) || options.has(type)) continue
-      const detail = musicInfo.meta?._qualitys?.[type]
-      const size = detail?.size || (type == 'hires' ? musicInfo.meta?._qualitys?.flac24bit?.size : null) || null
-      options.set(type, { type, size })
-    }
-  }
-  // 未补全时，显式 Master 下载也接受无损歌曲；补全后只显示真实存在的档位。
-  if (!musicInfo.meta?._full && supported.has('master') && songQualitys.some(quality => quality.type == 'flac') && !options.has('master')) {
-    options.set('master', { type: 'master', size: musicInfo.meta?._qualitys?.master?.size || null })
-  }
-  if (!options.size && supported.has('128k')) options.set('128k', { type: '128k', size: null })
   return [...options.values()].sort((a, b) => QUALITY_ORDER.indexOf(a.type) - QUALITY_ORDER.indexOf(b.type))
+}
+
+/**
+ * 自定义源声明了某个档位就按声明档位请求；未声明时按 QUALITYS 顺序向下降级。
+ * 返回的始终是源声明过的档位（没有可用声明时才退回 128k）。
+ */
+export const getDeclaredMusicType = (type, sourceQualityList) => {
+  const declared = new Set(Array.isArray(sourceQualityList) ? sourceQualityList : [])
+  const available = QUALITY_DOWNGRADE_ORDER.filter(item => declared.has(item))
+  if (!available.length) return '128k'
+  if (declared.has(type)) return type
+  const start = QUALITY_DOWNGRADE_ORDER.indexOf(type)
+  if (start >= 0) {
+    const next = QUALITY_DOWNGRADE_ORDER.slice(start).find(item => declared.has(item))
+    if (next) return next
+  }
+  // 请求档位比源声明的所有档位都低时，取源声明中最低的可用档位。
+  return available[available.length - 1]
+}
+
+/**
+ * 播放时的尝试列表：声明过的档位全部进入候选（从所选档位开始向下），
+ * 不再因为歌曲 meta._qualitys 没标该档位而跳过；最后兜底尝试 128k。
+ */
+export const getDeclaredTryQualityList = (highQuality, sourceQualityList) => {
+  const declared = Array.isArray(sourceQualityList) ? sourceQualityList : []
+  const start = TRY_QUALITYS_ORDER.indexOf(highQuality)
+  const tryList = start < 0 ? [] : TRY_QUALITYS_ORDER.slice(start).filter(type => declared.includes(type))
+  if (!tryList.includes('128k')) tryList.push('128k')
+  return tryList
+}
+
+/**
+ * 音质检测样本：优先元数据声称支持该档位的歌曲，但不再把它当门槛。
+ * 元数据没有匹配样本时，用搜索结果的前几首补齐。
+ */
+export const selectQualityCheckSamples = (list, quality, limit = 2) => {
+  if (!Array.isArray(list) || limit <= 0) return []
+  const has = (info, type) => !!info?._types?.[type] || !!info?.types?.some(item => item?.type === type)
+  const matches = info => has(info, quality) || (EXTRA_QUALITYS.has(quality) && has(info, 'flac24bit'))
+  const matched = []
+  const rest = []
+  for (const info of list) {
+    if (!info) continue
+    if (matches(info)) matched.push(info)
+    else rest.push(info)
+  }
+  return [...matched, ...rest].slice(0, limit)
+}
+
+/**
+ * 检测结果判定：响应必须带合法 http(s) 链接；如果响应带实际返回的档位，
+ * 必须与请求档位一致（源降级返回 flac 不能算 master 支持）。
+ */
+export const isQualityCheckResponseSupported = (response, quality) => {
+  const url = typeof response === 'string' ? response : response?.url
+  if (typeof url !== 'string' || !/^https?:\/\//i.test(url)) return false
+  if (response && typeof response === 'object' && typeof response.type === 'string' && response.type && response.type !== quality) return false
+  return true
 }

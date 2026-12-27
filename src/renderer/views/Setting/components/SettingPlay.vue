@@ -42,6 +42,24 @@ dd
       @update:model-value="updateSetting({'player.playQuality': $event})")
 
 dd
+  h3#play_preload_next
+    | {{ $t('setting__play_preload_next') }}
+    svg-icon.help-icon(name="help-circle-outline" :aria-label="$t('setting__play_preload_next_tip')")
+  div
+    base-checkbox(id="setting_player_preloadNext" :model-value="appSetting['player.preloadNext']" :label="$t('setting__is_enable')" @update:model-value="updateSetting({'player.preloadNext': $event})")
+  common-setting-reveal(:show="appSetting['player.preloadNext']" depends="setting_player_preloadNext")
+    p(:class="$style.preloadDesc") {{ $t('setting__play_preload_next_desc') }}
+    .gap-top(:class="$style.preloadRow")
+      label(for="setting_player_preloadNextCount") {{ $t('setting__play_preload_next_count') }}
+      base-input(id="setting_player_preloadNextCount" v-model="preloadCount" type="number" :class="$style.preloadInput" @change="handlePreloadNumberChange('count', $event)")
+      span {{ $t('setting__play_preload_next_count_unit') }}
+    .gap-top(:class="$style.preloadRow")
+      label(for="setting_player_preloadNextDelay") {{ $t('setting__play_preload_next_delay') }}
+      base-input(id="setting_player_preloadNextDelay" v-model="preloadDelay" type="number" :class="$style.preloadInput" @change="handlePreloadNumberChange('delay', $event)")
+      span {{ $t('setting__play_preload_next_delay_unit') }}
+    p(v-if="preloadError" role="alert" :class="$style.preloadError") {{ $t('setting__play_preload_next_invalid') }}
+
+dd
   h3#basic_play_max_volume
     | {{ $t('setting__play_max_volume') }}
     svg-icon.help-icon(name="help-circle-outline" :aria-label="$t('setting__play_max_volume_label')")
@@ -164,6 +182,24 @@ export default {
     const maxVolumePercent = computed(() => Math.trunc(maxVolume.value * 100))
     const maxVolumeHint = ref('')
 
+    const preloadCount = ref(String(appSetting['player.preloadNextCount']))
+    const preloadDelay = ref(String(appSetting['player.preloadNextDelay']))
+    const preloadError = ref('')
+    const handlePreloadNumberChange = (field, value) => {
+      const max = field === 'count' ? 5 : 120
+      const text = String(value).trim()
+      if (!/^\d+$/.test(text) || Number(text) < 1 || Number(text) > max) {
+        preloadError.value = t('setting__play_preload_next_invalid')
+        if (field === 'count') preloadCount.value = String(appSetting['player.preloadNextCount'])
+        else preloadDelay.value = String(appSetting['player.preloadNextDelay'])
+        return
+      }
+      preloadError.value = ''
+      void updateSetting({ [field === 'count' ? 'player.preloadNextCount' : 'player.preloadNextDelay']: Number(text) })
+    }
+    watch(() => appSetting['player.preloadNextCount'], value => { preloadCount.value = String(value) })
+    watch(() => appSetting['player.preloadNextDelay'], value => { preloadDelay.value = String(value) })
+
     const handleUpdateMaxVolumeInput = (event) => {
       let pct = parseInt(event.target.value)
       if (isNaN(pct)) {
@@ -202,8 +238,40 @@ export default {
       maxVolumePercent,
       maxVolumeHint,
       handleUpdateMaxVolumeInput,
+      preloadCount,
+      preloadDelay,
+      preloadError,
+      handlePreloadNumberChange,
       isMac,
     }
   },
 }
 </script>
+
+<style lang="less" module>
+.preloadDesc {
+  margin: var(--setting-row-gap) 0 0;
+  padding: 0 var(--setting-inset);
+  color: var(--color-font-label);
+  font-size: 12px;
+  line-height: 1.6;
+}
+.preloadRow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.preloadRow label {
+  min-width: 150px;
+}
+.preloadInput {
+  width: 80px;
+}
+.preloadError {
+  color: var(--color-danger);
+  margin: var(--setting-row-gap) 0 0;
+  padding: 0 var(--setting-inset);
+  font-size: 12px;
+}
+</style>

@@ -3,7 +3,6 @@ import { test } from 'node:test'
 import { activeApi, activeIds, selectedApi } from '../src/common/sourceRoutes.ts'
 import { playlistCards } from '../src/renderer/utils/musicSdk/mg/playlistCards.js'
 import { playlistDescription } from '../src/renderer/utils/playlistDescription.ts'
-import { openPrivate, sealPrivate } from '../src/main/modules/webdav/privateEnvelope.ts'
 
 test('independent source selection, legacy inheritance and account priority', () => {
   const settings = { 'common.apiSource': 'user_api_default', 'common.apiSource.tx': 'user_api_extra', 'common.apiSource.kg': 'temp' }
@@ -31,15 +30,4 @@ test('only real, unique playlist IDs survive nested discovery cards', () => {
   const banners = ['匠心企划', '编辑推荐', '歌单百宝箱'].map(txt => ({ txt, logEvent: { resourceId: 456 } }))
   const cards = playlistCards([...banners, { contents: [valid, valid, { ...valid, resType: 9 }, { ...valid, resId: '0' }] }])
   assert.deepEqual(cards.map(card => card.id), ['123'])
-})
-
-test('private WebDAV envelopes are randomized and bound to one category', async() => {
-  const secret = 'only a test passphrase'
-  const data = 'not-a-real-credential'
-  const sealed = await sealPrivate(secret, 'wy', data)
-  assert(!sealed.includes(data))
-  assert.notEqual(await sealPrivate(secret, 'wy', data), sealed)
-  assert.equal(await openPrivate(secret, 'wy', sealed), data)
-  await assert.rejects(openPrivate(secret, 'lx', sealed))
-  await assert.rejects(openPrivate('incorrect passphrase', 'wy', sealed))
 })

@@ -17,6 +17,7 @@ import { awaitRequest, shareRequest, throwIfRequestCancelled } from '@renderer/u
 import { createRequestCache } from '@renderer/utils/musicSdk/requestCache'
 import { isMusicFreeMediaUrl, isMusicFreeSource, MUSIC_FREE_QUALITIES } from '@common/musicFree'
 import { isQmcStreamUrl } from '@common/qmc'
+import { getDeclaredTryQualityList } from '@renderer/components/common/downloadQuality'
 
 
 const otherSourceCache = createRequestCache(60000, 20)
@@ -188,26 +189,18 @@ type TryQualityType = typeof TRY_QUALITYS_LIST[number]
  * 构建从指定音质开始逐级降级的尝试列表
  * 例如设置为 flac24bit 时返回 [flac24bit, flac, 320k, 128k]（按音源/歌曲支持度过滤）
  */
-export const getTryQualityList = (highQuality: LX.Quality, musicInfo: LX.Music.MusicInfoOnline, explicitQuality = false): LX.Quality[] => {
+export const getTryQualityList = (highQuality: LX.Quality, musicInfo: LX.Music.MusicInfoOnline): LX.Quality[] => {
   if (isMusicFreeSource(musicInfo.source)) {
     const index = MUSIC_FREE_QUALITIES.indexOf(highQuality as typeof MUSIC_FREE_QUALITIES[number])
     return MUSIC_FREE_QUALITIES.slice(index < 0 ? 0 : index)
   }
   const list = qualityList.value[musicInfo.source]
+  // 自定义源声明了档位时，声明本身就是能力清单；不再用歌曲 meta._qualitys 过滤。
+  if (list) return getDeclaredTryQualityList(highQuality, list) as LX.Quality[]
   const tryList: LX.Quality[] = TRY_QUALITYS_LIST.includes(highQuality as TryQualityType)
     ? TRY_QUALITYS_LIST
       .slice(TRY_QUALITYS_LIST.indexOf(highQuality as TryQualityType))
-      .filter(q => {
-        if (list) {
-          if (!list.includes(q)) return false
-          if ((q === 'master' || q === 'atmos_plus' || q === 'atmos' || q === 'hires') &&
-            !musicInfo.meta._qualitys[q] &&
-            !musicInfo.meta._qualitys.flac24bit &&
-            !(explicitQuality && q === 'master' && musicInfo.meta._qualitys.flac)) return false
-          return true
-        }
-        return !!musicInfo.meta._qualitys[q]
-      })
+      .filter(q => !!musicInfo.meta._qualitys[q])
     : []
   if (!tryList.includes('128k')) tryList.push('128k')
   return tryList
@@ -298,7 +291,7 @@ export const getOnlineOtherSourceMusicUrl = async({ musicInfos, quality, onToggl
     onToggleSource(musicInfo)
 
     // 该源的候选音质从高到低逐个尝试，全部失败再换下一个源
-    const tryQualitys = getTryQualityList(quality ?? appSetting['player.playQuality'], musicInfo, quality != null)
+    const tryQualitys = getTryQualityList(quality ?? appSetting['player.playQuality'], musicInfo)
     for (const itemQuality of tryQualitys) {
       throwIfRequestCancelled()
       const cachedUrl = await getCachedOnlineUrl(musicInfo, itemQuality)
@@ -348,7 +341,7 @@ export const handleGetOnlineMusicUrl = async({ musicInfo, quality, onToggleSourc
   if (!isMusicFreeSource(musicInfo.source) && !await window.lx.apiInitPromise[0]) throw new Error('source init failed')
 
   // 从目标音质开始逐级降级尝试，全部失败后才进入换源流程
-  const tryQualitys = getTryQualityList(quality ?? appSetting['player.playQuality'], musicInfo, quality != null)
+  const tryQualitys = getTryQualityList(quality ?? appSetting['player.playQuality'], musicInfo)
   let lastErr: any = new Error('get music url failed')
   for (const targetQuality of tryQualitys) {
     throwIfRequestCancelled()

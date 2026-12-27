@@ -6,6 +6,7 @@ import { createProxyAgentPool, requestWithDeadline } from '@common/utils/needleR
 import { getRequestSignal, withRequestScope } from '@common/utils/requestContext'
 import { installConsoleRedaction } from '@common/sensitive'
 import { normalizeUserApiMusicUrlResponse } from '@common/userApiResponse'
+import { safeSourceUrl } from '@common/userApiUpdates'
 
 installConsoleRedaction()
 
@@ -30,12 +31,14 @@ const events = {
   request: null,
 }
 const allSources = ['kw', 'kg', 'tx', 'wy', 'mg', 'local']
+// 自定义源可以为任意在线平台声明全部 LX 合法音质档位；local 仍无音质档位。
+const allOnlineQualitys = ['128k', '320k', 'flac', 'flac24bit', 'hires', 'atmos', 'atmos_plus', 'master']
 const supportQualitys = {
-  kw: ['128k', '320k', 'flac', 'flac24bit', 'hires'],
-  kg: ['128k', '320k', 'flac', 'flac24bit', 'hires', 'atmos', 'master'],
-  tx: ['128k', '320k', 'flac', 'flac24bit', 'hires', 'atmos', 'atmos_plus', 'master'],
-  wy: ['128k', '320k', 'flac', 'flac24bit', 'hires', 'atmos', 'master'],
-  mg: ['128k', '320k', 'flac', 'flac24bit', 'hires'],
+  kw: allOnlineQualitys,
+  kg: allOnlineQualitys,
+  tx: allOnlineQualitys,
+  wy: allOnlineQualitys,
+  mg: allOnlineQualitys,
   local: [],
 }
 const supportActions = {
@@ -137,15 +140,25 @@ const handleRequest = (context, { requestKey, data }) => {
  * @param {*} info {
  *                    openDevTools: false,
  *                    message: 'xxx',
- *                    sources: {
- *                         kw: ['128k', '320k', 'flac', 'flac24bit', 'hires'],
- *                         kg: ['128k', '320k', 'flac', 'flac24bit', 'hires', 'atmos', 'master'],
- *                         tx: ['128k', '320k', 'flac', 'flac24bit', 'hires', 'atmos', 'atmos_plus', 'master'],
- *                         wy: ['128k', '320k', 'flac', 'flac24bit', 'hires', 'atmos', 'master'],
- *                         mg: ['128k', '320k', 'flac', 'flac24bit', 'hires'],
- *                     }
+ *                    sources: { kw: ['128k', ...], ... } // 在线平台可用全部 8 个音质档位
  *                 }
  */
+export const getUserApiSourceInfo = (info) => {
+  const sourceInfo = { sources: {} }
+  for (const source of allSources) {
+    const userSource = info.sources[source]
+    if (!userSource || userSource.type !== 'music') continue
+    const qualitys = supportQualitys[source]
+    const actions = supportActions[source]
+    sourceInfo.sources[source] = {
+      type: 'music',
+      actions: actions.filter(a => userSource.actions.includes(a)),
+      qualitys: qualitys.filter(q => userSource.qualitys.includes(q)),
+    }
+  }
+  return sourceInfo
+}
+
 const handleInit = (context, info) => {
   if (!info) {
     sendMessage(USER_API_RENDERER_EVENT_NAME.init, null, false, 'Missing required parameter init info')
@@ -160,21 +173,9 @@ const handleInit = (context, info) => {
   //   // sendMessage(USER_API_RENDERER_EVENT_NAME.init, false, null, typeof info.message === 'string' ? info.message.substring(0, 100) : '')
   //   return
   // }
-  const sourceInfo = {
-    sources: {},
-  }
+  let sourceInfo
   try {
-    for (const source of allSources) {
-      const userSource = info.sources[source]
-      if (!userSource || userSource.type !== 'music') continue
-      const qualitys = supportQualitys[source]
-      const actions = supportActions[source]
-      sourceInfo.sources[source] = {
-        type: 'music',
-        actions: actions.filter(a => userSource.actions.includes(a)),
-        qualitys: qualitys.filter(q => userSource.qualitys.includes(q)),
-      }
-    }
+    sourceInfo = getUserApiSourceInfo(info)
   } catch (error) {
     console.log(error)
     sendMessage(USER_API_RENDERER_EVENT_NAME.init, null, false, error.message)
@@ -193,11 +194,18 @@ const handleInit = (context, info) => {
 const handleShowUpdateAlert = (data, resolve, reject) => {
   if (!data || typeof data != 'object') return reject(new Error('parameter format error.'))
   if (!data.log || typeof data.log != 'string') return reject(new Error('log is required.'))
-  if (data.updateUrl && !/^https?:\/\/[^\s$.?#].[^\s]*$/.test(data.updateUrl) && data.updateUrl.length > 1024) delete data.updateUrl
   if (data.log.length > 1024) data.log = data.log.substring(0, 1024) + '...'
+  // Only a public HTTP(S) URL may reach the main process / UI. Anything else
+  // (javascript:, file:, data:, credentials, private hosts, overlong) is
+  // dropped. "Update" additionally requires HTTPS (enforced again in the UI
+  // and in the main update handler); HTTP may only be opened in the browser.
+  let updateUrl
+  if (typeof data.updateUrl === 'string') {
+    try { updateUrl = safeSourceUrl(data.updateUrl) } catch { updateUrl = undefined }
+  }
   sendMessage(USER_API_RENDERER_EVENT_NAME.showUpdateAlert, {
     log: data.log,
-    updateUrl: data.updateUrl,
+    updateUrl,
   })
   resolve()
 }

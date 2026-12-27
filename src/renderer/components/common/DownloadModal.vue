@@ -125,7 +125,11 @@ export default {
         ...quality,
         size: quality.size || this.qualitySizes[quality.type] || null,
       }))
-      return this.isQualityPending ? options.filter(quality => !isExtraDownloadQuality(quality.type)) : options
+      if (!this.isQualityPending) return options
+      // 未声明档位的源仍需等元数据补全；自定义源声明的档位已知，立即展示可选，
+      // 元数据查询只用来补充大小，不再临时隐藏高档位。
+      if (this.sourceQualityList.length) return options
+      return options.filter(quality => !isExtraDownloadQuality(quality.type))
     },
   },
   watch: {

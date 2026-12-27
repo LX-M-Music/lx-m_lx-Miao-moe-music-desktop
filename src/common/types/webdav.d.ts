@@ -1,17 +1,15 @@
 declare namespace LX {
   namespace WebDAV {
-    type Section = 'playlists' | 'downloadHistory' | 'downloadTasks' | 'settings' | 'dislike'
+    type Section = 'playlists' | 'downloadHistory' | 'downloadTasks' | 'settings' | 'cookies' | 'userApi' | 'musicfree' | 'dislike'
     type Operation = 'test' | 'sync' | 'upload' | 'download'
-    // Never include these subjects in Section, automatic sync, history or backups.
-    type PrivateSubject = 'wy' | 'tx' | 'kg' | 'kw' | 'mg' | 'lx' | 'musicfree'
-    interface PrivateAction {
-      direction: 'upload' | 'download'
-      subject: PrivateSubject
-      passphrase: string
-    }
-    interface PrivateResult {
-      status: 'ok' | 'busy' | 'cancelled' | 'config' | 'empty' | 'missing' | 'invalid' | 'failed'
-      count?: number
+    // The five platform account cookies. Every key is always present; an empty
+    // string is a valid value and lets a download clear that platform's cookie.
+    interface Cookies {
+      wy: string
+      tx: string
+      kg: string
+      kw: string
+      mg: string
     }
 
     interface Config {
@@ -26,6 +24,10 @@ declare namespace LX {
       downloadHistory?: LX.Download.ListItem[]
       downloadTasks?: LX.Download.ListItem[]
       settings?: Partial<LX.AppSetting>
+      cookies?: Cookies
+      userApi?: LX.UserApi.UserApiInfoFull[]
+      // eslint-disable-next-line @typescript-eslint/consistent-type-imports -- Keep this file an ambient namespace declaration.
+      musicfree?: Array<import('../musicFree').MusicFreeRecord>
       dislike?: LX.Dislike.DislikeRules
     }
 
@@ -51,6 +53,10 @@ declare namespace LX {
       diagnostic?: string
       request?: string
       sections?: Section[]
+      // Source sections whose records/runtimes may have been replaced during
+      // this attempt (even when it failed and was rolled back). Renderers use
+      // this to rebuild LX runtimes and re-read the MusicFree store.
+      sourcesTouched?: Section[]
       // eslint-disable-next-line @typescript-eslint/consistent-type-imports -- Keep this file an ambient namespace declaration.
       diff?: import('../syncDiff').SyncDiff
       lastSuccess?: number

@@ -119,6 +119,21 @@ declare global {
       'player.playQuality': LX.Quality
 
       /**
+       * 是否在播放稳定后提前获取后面几首歌的播放链接
+       */
+      'player.preloadNext': boolean
+
+      /**
+       * 预取的后续歌曲数量
+       */
+      'player.preloadNextCount': number
+
+      /**
+       * 当前歌曲正常播放多少秒后开始预取
+       */
+      'player.preloadNextDelay': number
+
+      /**
        * 是否显示任务栏进度条
        */
       'player.isShowTaskProgess': boolean
@@ -571,7 +586,7 @@ declare global {
       'list.isShowCover': boolean
 
       /**
-       * 列表封面大小（像素）
+        * 列表封面大小（像素）
        */
       'list.coverSize': number
 
@@ -673,6 +688,16 @@ declare global {
       'download.isUseOtherSource': boolean
 
       /**
+       * 是否启用多音源下载负载均衡（仅影响下载取链接）
+       */
+      'download.loadBalance': boolean
+
+      /**
+       * 参与下载负载均衡的音源，格式为 "平台:音源id"
+       */
+      'download.loadBalanceSources': string[]
+
+      /**
        * 主题id
        */
       'theme.id': string
@@ -772,6 +797,12 @@ declare global {
       'sync.webdav.downloadTasks': boolean
       'sync.webdav.settings': boolean
       'sync.webdav.dislike': boolean
+      /** 平台账号 Cookie（网易云、QQ、酷狗、酷我、咪咕） */
+      'sync.webdav.cookies': boolean
+      /** LX 自定义源完整记录 */
+      'sync.webdav.userApi': boolean
+      /** MusicFree 音源完整记录 */
+      'sync.webdav.musicfree': boolean
 
 
       /**

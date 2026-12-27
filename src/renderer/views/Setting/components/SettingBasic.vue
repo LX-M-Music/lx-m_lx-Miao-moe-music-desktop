@@ -52,6 +52,7 @@ dd
       span(v-if="item.status" role="status") {{ item.status }}
     .p.gap-top.setting-actions
       base-btn.btn(min @click="isShowUserApiModal = true") {{ $t('setting__basic_source_user_api_btn') }}
+      base-btn.btn(min data-open-source-updates @click="isShowUserApiUpdatesModal = true") 自定义音源更新
       base-btn.btn(min @click="isShowQualityCheckModal = true") {{ $t('setting__basic_source_check_quality') }}
 
 dd
@@ -103,6 +104,7 @@ ThemeSelectorModal(v-model="isShowThemeSelectorModal")
 ThemeEditModal(v-model="isShowThemeEditModal" :theme-id="editThemeId" @submit="handleRefreshTheme")
 play-timeout-modal(v-model="isShowPlayTimeoutModal")
 user-api-modal(v-model="isShowUserApiModal")
+user-api-updates(v-model:show="isShowUserApiUpdatesModal")
 quality-check-modal(v-model="isShowQualityCheckModal")
 </template>
 
@@ -124,6 +126,7 @@ import ThemeSelectorModal from './ThemeSelectorModal.vue'
 import ThemeEditModal from './ThemeEditModal/index.vue'
 import PlayTimeoutModal from './PlayTimeoutModal.vue'
 import UserApiModal from './UserApiModal.vue'
+import UserApiUpdates from './UserApiUpdates.vue'
 import QualityCheckModal from './QualityCheckModal.vue'
 import SettingFonts from './SettingFonts.vue'
 import { appSetting, updateSetting } from '@renderer/store/setting'
@@ -137,6 +140,7 @@ export default {
     ThemeEditModal,
     PlayTimeoutModal,
     UserApiModal,
+    UserApiUpdates,
     QualityCheckModal,
     SettingFonts,
   },
@@ -332,6 +336,7 @@ export default {
     const { timeLabel } = useTimeout()
 
     const isShowUserApiModal = ref(false)
+    const isShowUserApiUpdatesModal = ref(false)
     const isShowQualityCheckModal = ref(false)
     const apiSources = computed(() => platforms.map(id => {
       const selected = selectedApi(appSetting, id)
@@ -395,6 +400,7 @@ export default {
       apiSources,
       userApi,
       isShowUserApiModal,
+      isShowUserApiUpdatesModal,
       isShowQualityCheckModal,
       langList,
       sourceNameTypes,

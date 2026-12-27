@@ -39,6 +39,7 @@ import usePlaybackRate from './usePlaybackRate'
 import useMaxOutputChannelCount from './useMaxOutputChannelCount'
 import { setPowerSaveBlocker } from '@renderer/core/player/utils'
 import usePreloadNextMusic from './usePreloadNextMusic'
+import usePreloadNextUrls from './usePreloadNextUrls'
 import useVolumeNormalization from './useVolumeNormalization'
 import useMiniPlayer from './useMiniPlayer'
 import { isGaplessTransitionActive } from '@renderer/utils/gaplessPlayer'
@@ -58,6 +59,7 @@ export default () => {
   usePlaybackRate()
   useWatchList()
   usePreloadNextMusic()
+  usePreloadNextUrls()
   useVolumeNormalization()
   useMiniPlayer()
 

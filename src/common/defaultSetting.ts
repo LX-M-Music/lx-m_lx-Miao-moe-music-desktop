@@ -42,6 +42,9 @@ const defaultSetting: LX.AppSetting = {
   'player.startupAutoPlay': false,
   'player.togglePlayMethod': 'listLoop',
   'player.playQuality': '128k',
+  'player.preloadNext': false,
+  'player.preloadNextCount': 2,
+  'player.preloadNextDelay': 10,
   'player.isShowTaskProgess': true,
   'player.isShowStatusBarLyric': false,
   'player.volume': 1,
@@ -175,6 +178,8 @@ const defaultSetting: LX.AppSetting = {
   'download.isEmbedLyricT': false,
   'download.isEmbedLyricR': false,
   'download.isUseOtherSource': false,
+  'download.loadBalance': false,
+  'download.loadBalanceSources': [],
 
   'search.isShowHotSearch': false,
   'search.isShowHistorySearch': false,
@@ -207,6 +212,9 @@ const defaultSetting: LX.AppSetting = {
   'sync.webdav.downloadTasks': false,
   'sync.webdav.settings': false,
   'sync.webdav.dislike': false,
+  'sync.webdav.cookies': false,
+  'sync.webdav.userApi': false,
+  'sync.webdav.musicfree': false,
 
   'openAPI.enable': false,
   'openAPI.port': '23330',

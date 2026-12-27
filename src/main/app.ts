@@ -14,6 +14,8 @@ import { migrateDBData } from './utils/migrate'
 import { setProxyByHost } from '@common/utils/request'
 import { flushStores } from '@main/utils/store'
 import { canNavigateCookieLoginWindow } from '@main/utils/cookieLoginWindow'
+import { resolvePortableRoot } from './utils/userDataLocation'
+import { getUpdateRuntime } from './modules/winMain/updateRuntime'
 
 export const initGlobalData = () => {
   const envParams = parseEnvParams()
@@ -253,15 +255,20 @@ export const setUserDataPath = () => {
   // 未打包的开发运行使用独立数据目录，避免升级安装版数据库或抢占单例锁
   const userDataName = app.isPackaged ? APP_NAME : `${APP_NAME} Dev`
 
-  // 单文件版实际运行在解压目录，数据必须跟随外层启动器；安装版和未打包目录
-  // 仅在程序旁已有 portable 目录时才启用便携模式。
-  let portablePath: string | null = null
-  if (process.platform == 'win32' && app.isPackaged) {
-    const portableExecutableDir = process.env.PORTABLE_EXECUTABLE_DIR
-    const candidatePath = path.join(portableExecutableDir ?? path.dirname(app.getPath('exe')), 'portable')
-    if (portableExecutableDir != null || existsSync(candidatePath)) portablePath = candidatePath
-  }
-  if (portablePath != null) {
+  // Green portable releases are identified by their packaged runtime marker;
+  // single-file releases by the launcher environment. Both store their entire
+  // profile in the program directory instead of the user's AppData folder.
+  const portableRoot = resolvePortableRoot({
+    platform: process.platform as NodeJS.Platform,
+    isPackaged: app.isPackaged,
+    exePath: app.getPath('exe'),
+    edition: getUpdateRuntime().edition,
+    portableExecutableDir: process.env.PORTABLE_EXECUTABLE_DIR,
+    portableExecutableFile: process.env.PORTABLE_EXECUTABLE_FILE,
+    hasPortableDirectory: portableDirectory => existsSync(portableDirectory),
+  })
+  if (portableRoot != null) {
+    const portablePath = path.join(portableRoot, 'portable')
     assertNotLinked(portablePath)
     userDataPath = path.join(portablePath, 'userData')
     mkdirSync(userDataPath, { recursive: true })

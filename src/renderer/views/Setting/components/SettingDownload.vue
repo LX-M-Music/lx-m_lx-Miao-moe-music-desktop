@@ -51,6 +51,27 @@ dd
   div
     base-checkbox(id="setting_download_isUseOtherSource" :model-value="appSetting['download.isUseOtherSource']" :label="$t('setting__is_enable')" @update:model-value="updateSetting({'download.isUseOtherSource': $event})")
   div
+dd
+  h3#download_load_balance
+    | {{ $t('setting__download_load_balance') }}
+    svg-icon(class="help-icon" name="help-circle-outline" :aria-label="$t('setting__download_load_balance_tip')")
+  div
+    base-checkbox(id="setting_download_loadBalance" :model-value="appSetting['download.loadBalance']" :label="$t('setting__is_enable')" @update:model-value="updateSetting({'download.loadBalance': $event})")
+  common-setting-reveal(:show="appSetting['download.loadBalance']" depends="setting_download_loadBalance")
+    p(:class="$style.loadBalanceDesc") {{ $t('setting__download_load_balance_desc') }}
+    p(v-if="!userApi.list.length" :class="$style.loadBalanceHint") {{ $t('setting__download_load_balance_empty') }}
+    template(v-else)
+      .gap-top(v-for="platform in loadBalancePlatforms" :key="platform" :class="$style.loadBalanceRow")
+        span(:class="$style.loadBalancePlatform") {{ $t('source_' + platform) }}
+        div(:class="$style.loadBalanceSources")
+          div(v-for="api in userApi.list" :key="api.id" :class="$style.loadBalanceSource")
+            base-checkbox(
+              :id="`setting_download_loadBalance_${platform}_${api.id}`"
+              :model-value="isLoadBalanceSourceSelected(platform, api.id)"
+              :label="loadBalanceSourceLabel(platform, api)"
+              @update:model-value="handleToggleLoadBalanceSource(platform, api.id, $event)"
+            )
+    p(v-if="userApi.list.length && !hasLoadBalanceSelection" :class="$style.loadBalanceHint") {{ $t('setting__download_load_balance_no_selection') }}
 dd(:aria-label="$t('setting__download_name_title')")
   h3#download_name
     | {{ $t('setting__download_name') }}
@@ -106,6 +127,9 @@ import { appSetting, updateSetting } from '@renderer/store/setting'
 import { dialog } from '@renderer/plugins/Dialog'
 import { formatDownloadFileName } from '@common/utils/download/fileName'
 import { setDownloadRateLimit } from '@renderer/store/download/action'
+import { userApi } from '@renderer/store'
+import { loadBalanceProviderStatus } from '@renderer/core/apiSource'
+import { DOWNLOAD_LOAD_BALANCE_PLATFORMS, getLoadBalanceSourceIds, loadBalanceToken } from '@common/downloadLoadBalance'
 
 export default {
   name: 'SettingDownload',
@@ -162,6 +186,25 @@ export default {
       ]
     })
 
+    const loadBalancePlatforms = DOWNLOAD_LOAD_BALANCE_PLATFORMS
+    const hasLoadBalanceSelection = computed(() => Array.isArray(appSetting['download.loadBalanceSources']) && appSetting['download.loadBalanceSources'].length > 0)
+    const isLoadBalanceSourceSelected = (platform, apiId) => getLoadBalanceSourceIds(appSetting, platform).includes(apiId)
+    const loadBalanceSourceLabel = (platform, api) => {
+      const status = loadBalanceProviderStatus.get(api.id)
+      if (status?.apiInfo?.sources && !status.apiInfo.sources[platform]?.actions?.includes('musicUrl')) {
+        return `${api.name} (${t('setting__download_load_balance_unsupported')})`
+      }
+      return api.name
+    }
+    const handleToggleLoadBalanceSource = (platform, apiId, checked) => {
+      const token = loadBalanceToken(platform, apiId)
+      const current = Array.isArray(appSetting['download.loadBalanceSources']) ? appSetting['download.loadBalanceSources'] : []
+      let next
+      if (checked) next = current.includes(token) ? current : [...current, token]
+      else next = current.filter(item => item !== token)
+      void updateSetting({ 'download.loadBalanceSources': next })
+    }
+
     const lrcFormatList = computed(() => {
       return [
         { id: 'utf8', name: t('setting__download_lyric_format_utf8') },
@@ -185,6 +228,12 @@ export default {
       handleSizeLimit,
       namePreview,
       handleUpdateMaxNum,
+      userApi,
+      loadBalancePlatforms,
+      hasLoadBalanceSelection,
+      isLoadBalanceSourceSelected,
+      loadBalanceSourceLabel,
+      handleToggleLoadBalanceSource,
     }
   },
 }
@@ -223,5 +272,34 @@ export default {
 }
 .limitError {
   color: var(--color-danger);
+}
+.loadBalanceDesc,
+.loadBalanceHint {
+  margin: var(--setting-row-gap) 0 0;
+  padding: 0 var(--setting-inset);
+  color: var(--color-font-label);
+  font-size: 12px;
+  line-height: 1.6;
+}
+.loadBalanceRow {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 6px var(--setting-inset);
+}
+.loadBalancePlatform {
+  flex: 0 0 96px;
+  padding-top: 6px;
+  font-weight: 600;
+}
+.loadBalanceSources {
+  display: flex;
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  min-width: 0;
+}
+.loadBalanceSource {
+  min-width: 0;
 }
 </style>

@@ -25,8 +25,10 @@ export const importCustomSource = async(input: { script: string, url?: string })
     return { imported: result.imported, errors: result.errors }
   }
   if (userApi.list.length >= MAX_LX_SOURCES) throw new Error(`SOURCE_IMPORT_LIMIT: 最多导入 ${MAX_LX_SOURCES} 个 LX 自定义源`)
-  const { apiList, apiInfo } = await importUserApi(script)
-  if (input.url) rememberUpdateUrl(apiInfo.id, input.url)
+  // The main process validates and persists the original link on the source
+  // record (`sourceUrl`); localStorage only mirrors it for the update panel.
+  const { apiList, apiInfo } = await importUserApi(script, input.url)
+  if (apiInfo.sourceUrl) rememberUpdateUrl(apiInfo.id, apiInfo.sourceUrl)
   userApi.list = apiList
   return { imported: [apiInfo.name], errors: [] }
 }

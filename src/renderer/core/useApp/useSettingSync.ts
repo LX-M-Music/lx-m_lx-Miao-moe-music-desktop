@@ -3,8 +3,9 @@ import { proxy, sync } from '@renderer/store'
 import { appSetting } from '@renderer/store/setting'
 import { sendSyncAction } from '@renderer/utils/ipc'
 import { setLanguage } from '@root/lang'
-import { setUserApi } from '../apiSource'
+import { reloadUserApis, setUserApi } from '../apiSource'
 import { routeKey } from '@common/sourceRoutes'
+import { getLoadBalanceSettingsKey } from '@common/downloadLoadBalance'
 import { applyAppFont } from '@renderer/utils/fonts'
 // import { applyTheme, getThemes } from '@renderer/store/utils'
 
@@ -18,6 +19,12 @@ export default () => {
 
   watch(() => routeKey(appSetting), () => {
     void setUserApi().catch(console.error)
+  })
+
+  // Download load balancing may load extra custom-source runtimes; reload
+  // statuses when its switch or per-platform selection changes.
+  watch(() => getLoadBalanceSettingsKey(appSetting), () => {
+    void reloadUserApis().catch(console.error)
   })
 
   watch(() => [appSetting['common.font'], appSetting['common.langId']], () => {

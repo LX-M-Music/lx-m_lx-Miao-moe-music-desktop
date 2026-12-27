@@ -27,7 +27,6 @@ material-modal(:show="modelValue" bg-close teleport="#view" @close="handleClose"
             use(xlink:href="#icon-delete")
     div(v-else :class="$style.content")
       div(:class="$style.noitem") {{ $t('user_api__noitem') }}
-    UserApiUpdates(v-if="modelValue")
     div(:class="$style.note")
       p {{ $t('user_api__formats') }}
       p(:class="[$style.ruleLink]")
@@ -55,12 +54,10 @@ import { importCustomSource } from '@renderer/core/customSourceImport'
 import { musicFreePlugins, initMusicFreeSources, removeMusicFree, configureMusicFree } from '@renderer/store/musicFree'
 
 import UserApiOnlineImportModal from './UserApiOnlineImportModal.vue'
-import UserApiUpdates from './UserApiUpdates.vue'
 
 export default {
   components: {
     UserApiOnlineImportModal,
-    UserApiUpdates,
   },
   props: {
     modelValue: {

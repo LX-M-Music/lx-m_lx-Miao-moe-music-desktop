@@ -1,8 +1,10 @@
 import { mainOn } from '@common/mainIpc'
 import { activeApi, activeIds } from '@common/sourceRoutes'
+import { getLoadBalanceApiIds } from '@common/downloadLoadBalance'
 import USER_API_RENDERER_EVENT_NAME from './name'
 import { closeWindow, createWindow, getProxy, openDevTools, sendEvent, senderId } from '../main'
-import { getUserApis } from '../utils'
+import { getUserApis, setUserApisReplacedListener } from '../utils'
+import { safeSourceUrl } from '@common/userApiUpdates'
 import { sendShowUpdateAlert, sendStatusChange } from '@main/modules/winMain'
 
 interface Runtime {
@@ -57,6 +59,10 @@ const fail = (runtime: Runtime, message: string) => {
 }
 
 export const init = () => {
+  // A full replacement (WebDAV sync) invalidates every window that is still
+  // running a previously loaded script. The following reload (setApi('reload'))
+  // creates fresh windows from the new records.
+  setUserApisReplacedListener(() => { unloadAll() })
   // Only the registered WebContents identifies the provider, never script input.
   mainOn<{ status: boolean, message?: string, data?: LX.UserApi.UserApiInfo }>(USER_API_RENDERER_EVENT_NAME.init, ({ event, params }) => {
     const owner = ownerOf(event)
@@ -79,9 +85,15 @@ export const init = () => {
     const owner = ownerOf(event)
     if (owner) openDevTools(owner.api.id)
   })
-  mainOn<{ data: { log: string, updateUrl: string } }>(USER_API_RENDERER_EVENT_NAME.showUpdateAlert, ({ event, params }) => {
+  mainOn<{ data: { log: string, updateUrl?: string } }>(USER_API_RENDERER_EVENT_NAME.showUpdateAlert, ({ event, params }) => {
     const api = ownerOf(event)?.api
-    if (api?.allowShowUpdateAlert) sendShowUpdateAlert({ name: api.name, description: api.description, log: params.data.log, updateUrl: params.data.updateUrl })
+    if (!api?.allowShowUpdateAlert) return
+    // Defence in depth: the preload already validated it, but only a public
+    // HTTP(S) URL is ever forwarded to the renderer. The UI's update button is
+    // stricter (trustedUpdateUrl: HTTPS only) and the update handler rechecks.
+    let updateUrl: string | undefined
+    try { if (params.data.updateUrl) updateUrl = safeSourceUrl(params.data.updateUrl) } catch { updateUrl = undefined }
+    sendShowUpdateAlert({ id: api.id, version: api.version, name: api.name, description: api.description, log: params.data.log, updateUrl })
   })
   mainOn(USER_API_RENDERER_EVENT_NAME.getProxy, ({ event }) => {
     const owner = ownerOf(event)
@@ -114,7 +126,7 @@ const loadApi = async(id: string) => {
 let changing = Promise.resolve()
 export const setApi = async(mode: string) => {
   changing = changing.catch(() => {}).then(async() => {
-    const ids = activeIds(global.lx.appSetting)
+    const ids = [...new Set([...activeIds(global.lx.appSetting), ...getLoadBalanceApiIds(global.lx.appSetting)])]
     for (const id of runtimes.keys()) if (!ids.includes(id) || mode === 'reload') unloadApi(id)
     await Promise.all(ids.map(loadApi))
   })
@@ -129,8 +141,9 @@ export const cancelRequest = (key: string) => {
   sendEvent(req.owner.api.id, USER_API_RENDERER_EVENT_NAME.cancelRequest, key)
 }
 
-export const request = async({ requestKey, data }: LX.UserApi.UserApiRequestParams): Promise<any> => {
-  const id = activeApi(global.lx.appSetting, data.source)
+export const request = async({ requestKey, data, apiId }: LX.UserApi.UserApiRequestParams): Promise<any> => {
+  const id = apiId ?? activeApi(global.lx.appSetting, data.source)
+  if (apiId != null && !runtimes.has(apiId)) throw new Error('source unavailable')
   const owner = runtimes.get(id)
   if (!owner?.status?.status || !owner.status.apiInfo?.sources?.[data.source as LX.Source]?.actions?.includes(data.action)) throw new Error('source unavailable')
   if (requests.has(requestKey)) throw new Error('duplicate request')

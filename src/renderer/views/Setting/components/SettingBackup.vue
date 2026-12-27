@@ -65,13 +65,18 @@ import { formatError } from '@common/utils/errorMessage'
 import { computed, onBeforeUnmount, ref, toRaw } from '@common/utils/vueTools'
 import { ipcRenderer } from 'electron'
 import { BACKUP_IPC, BACKUP_SECTIONS } from '@common/backup'
-import { showSelectDialog, openSaveDir } from '@renderer/utils/ipc'
+import { MUSIC_FREE_IPC } from '@common/musicFree'
+import { showSelectDialog, openSaveDir, getSetting, getUserApiList } from '@renderer/utils/ipc'
 import { dialog } from '@renderer/plugins/Dialog'
 import { useI18n } from '@renderer/plugins/i18n'
 import { getListMusics } from '@renderer/store/list/action'
 import { defaultList, loveList, tempList, userLists } from '@renderer/store/list/state'
 import { withLocalListLocks } from '@renderer/store/list/localMutationLock'
 import { withDownloadListSync } from '@renderer/store/download/action'
+import { initSetting } from '@renderer/store/setting'
+import { userApi } from '@renderer/store'
+import { reloadUserApis } from '@renderer/core/apiSource'
+import { applyMusicFreeUpdate } from '@renderer/store/musicFree'
 
 const t = useI18n()
 const rendererInvoke = ipcRenderer.invoke.bind(ipcRenderer)
@@ -86,7 +91,27 @@ const listName = list => list.id === 'default' ? t('default_list') : list.id ===
 const errorMessage = error => {
   const code = /backup:([a-z_]+)/.exec(String(error?.message ?? error))?.[1]
   if (String(error?.message ?? error).includes('downloads_running')) return formatError(error, t('setting__backup_error_downloads_running'), 'BACKUP_DOWNLOADS_RUNNING')
-  return formatError(error, t(`setting__backup_error_${['file_size', 'expanded_size', 'file_changed', 'compression', 'json', 'invalid', 'type', 'expired', 'selection', 'busy', 'rollback_failed'].includes(code) ? code : 'io'}`), 'BACKUP_FAILED')
+  return formatError(error, t(`setting__backup_error_${['file_size', 'expanded_size', 'file_changed', 'compression', 'json', 'invalid', 'type', 'expired', 'selection', 'busy', 'changed', 'rollback_failed'].includes(code) ? code : 'io'}`), 'BACKUP_FAILED')
+}
+// Settings/cookies and sources live in the main process outside this page's
+// stores. Re-read them after a restore (and after a failed attempt that may have
+// replaced sources before rolling them back) so no stale runtime stays loaded.
+const refreshRestored = async sections => {
+  if (sections.includes('settings') || sections.includes('cookies')) {
+    try { initSetting(await getSetting()) } catch (error) { console.error('Backup settings refresh failed', error) }
+  }
+  if (sections.includes('userApi')) {
+    try {
+      userApi.list = await getUserApiList()
+      await reloadUserApis()
+    } catch (error) { console.error('Backup LX source refresh failed', error) }
+  }
+  if (sections.includes('musicfree')) {
+    try {
+      const plugins = await rendererInvoke(MUSIC_FREE_IPC.list)
+      applyMusicFreeUpdate(plugins)
+    } catch (error) { console.error('Backup MusicFree source refresh failed', error) }
+  }
 }
 const run = async action => {
   if (busy.value) return
@@ -115,9 +140,17 @@ const restore = async() => run(async() => {
   const request = { token: preview.value.token, sections: [...selected.value], ...(selected.value.includes('playlists') && playlistIds.value.length ? { playlistIds: [...playlistIds.value] } : {}) }
   const apply = async() => rendererInvoke(BACKUP_IPC.restore, request)
   const downloadSafe = async() => request.sections.includes('downloads') ? withDownloadListSync(apply) : apply()
-  const result = await withLocalListLocks([defaultList.id, loveList.id, tempList.id, ...userLists.map(list => list.id), ...playlistIds.value], downloadSafe)
+  let result
+  try {
+    result = await withLocalListLocks([defaultList.id, loveList.id, tempList.id, ...userLists.map(list => list.id), ...playlistIds.value], downloadSafe)
+  } catch (error) {
+    if (request.sections.includes('userApi') || request.sections.includes('musicfree')) await refreshRestored(request.sections)
+    throw error
+  }
   preview.value = null
-  notice.value = t(result.restart ? 'setting__backup_restored_restart' : 'setting__backup_restored')
+  await refreshRestored(result.sections)
+  const sources = request.sections.some(section => ['cookies', 'userApi', 'musicfree'].includes(section))
+  notice.value = t(result.restart ? 'setting__backup_restored_restart' : sources ? 'setting__backup_restored_sources' : 'setting__backup_restored')
 })
 const exportBackupNames = {
   playlists: 'lx_list.lxmc',

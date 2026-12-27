@@ -4,7 +4,7 @@ import { PLUGIN_IPC, isPluginId } from '@common/optionalPlugins'
 import { BACKUP_IPC } from '@common/backup'
 import { SOURCE_PLUGIN_IPC } from '@common/sourcePlugin'
 import { MUSIC_FREE_IPC, isMusicFreeSource } from '@common/musicFree'
-import { SOURCE_UPDATE_IPC } from '@common/userApiUpdates'
+import { SOURCE_SET_URL_IPC, SOURCE_UPDATE_IPC } from '@common/userApiUpdates'
 
 type Role = 'main' | 'lyric' | 'mini' | 'userApi'
 type SenderEvent = Pick<Electron.IpcMainEvent, 'sender' | 'senderFrame'>
@@ -58,7 +58,11 @@ const finite: Check = v => typeof v === 'number' && Number.isFinite(v)
 const known = new Set<string>([CMMON_EVENT_NAME, WIN_MAIN_RENDERER_EVENT_NAME, WIN_LYRIC_RENDERER_EVENT_NAME, WIN_MINI_PLAYER_RENDERER_EVENT_NAME, PLAYER_EVENT_NAME, DISLIKE_EVENT_NAME, HOTKEY_RENDERER_EVENT_NAME, PLUGIN_IPC, BACKUP_IPC].flatMap(group => Object.values(group)))
 const checks = new Map<string, Check>()
 known.add(SOURCE_UPDATE_IPC)
-checks.set(SOURCE_UPDATE_IPC, shape({ id: str, url: str, version: str, digest: optional(v => typeof v === 'string' && /^[a-f\d]{64}$/.test(v)) }))
+checks.set(SOURCE_UPDATE_IPC, shape({ id: str, url: str, version: str, digest: optional(v => typeof v === 'string' && /^[a-f\d]{64}$/.test(v)), allowRename: optional(bool) }))
+known.add(SOURCE_SET_URL_IPC)
+// Only the source id and the (possibly empty = clear) URL are sent. The main
+// handler validates the URL again and requires public HTTPS for non-empty values.
+checks.set(SOURCE_SET_URL_IPC, shape({ id: str, url: v => typeof v === 'string' && v.length <= 2048 }))
 for (const name of [SOURCE_PLUGIN_IPC.load, SOURCE_PLUGIN_IPC.call, SOURCE_PLUGIN_IPC.cancel]) known.add(name)
 checks.set(SOURCE_PLUGIN_IPC.load, obj)
 checks.set(SOURCE_PLUGIN_IPC.call, shape({ id: str, callId: str, method: str, args: Array.isArray }))
@@ -81,16 +85,21 @@ add('winMain_', 'open_dir_in_explorer remove_theme get_data get_palyer_lyric get
 checks.set('winMain_download_disk_space', str)
 add('winMain_', 'remove_user_api download_list_remove', strings)
 add('winMain_', 'download_list_update save_sound_effect_eq_preset save_sound_effect_convolution_preset', objects)
-add('winMain_', 'import_user_api', v => typeof v === 'string' && v.length <= 2 * 1024 * 1024)
+// Legacy callers send the script text; link imports send { script, sourceUrl }.
+checks.set('winMain_import_user_api', v => (typeof v === 'string' && v.length <= 2 * 1024 * 1024) || (obj(v) && Object.keys(v).every(key => key === 'script' || key === 'sourceUrl') && typeof v.script === 'string' && v.script.length <= 2 * 1024 * 1024 && (v.sourceUrl === undefined || v.sourceUrl === null || (typeof v.sourceUrl === 'string' && v.sourceUrl.length <= 2048))))
 add('winMain_', 'cookie_login cookie_login_embedded cookie_login_embedded_cancel', oneOf('wy', 'tx', 'kg', 'kw', 'mg'))
-add('winMain_', 'webdav_action', v => oneOf('test', 'upload', 'download', 'sync')(v) || (shape({
-  direction: oneOf('upload', 'download'), subject: oneOf('wy', 'tx', 'kg', 'kw', 'mg', 'lx', 'musicfree'), passphrase: str,
-})(v) && Object.keys(v).length === 3 && v.passphrase.length <= 256))
+// Ordinary WebDAV operations only. The old private encrypted-transfer payload
+// shape (direction/subject/passphrase) is no longer accepted or used.
+add('winMain_', 'webdav_action', oneOf('test', 'upload', 'download', 'sync'))
 add('winMain_', 'set_user_api', str)
 add('backup_', 'preview discard', str)
 checks.set('winMain_save_data', shape({ path: str }))
 checks.set('winMain_library_action', shape({ method: str, args: Array.isArray }))
-checks.set('winMain_request_user_api', shape({ requestKey: str, data: obj }))
+checks.set('winMain_request_user_api', shape({
+  requestKey: str,
+  data: obj,
+  apiId: optional(v => typeof v === 'string' && /^user_api_[A-Za-z0-9_-]{1,80}$/.test(v)),
+}))
 checks.set('winMain_create_qmc_stream', shape({
   url: str,
   ekey: v => typeof v === 'string' && v.length >= 32 && v.length <= 48 * 1024 && !v.includes('\0'),
@@ -139,7 +148,7 @@ const userApiAllowed = new Set(['userApi_init', 'userApi_response', 'userApi_ope
 for (const name of userApiAllowed) known.add(name)
 checks.set('userApi_init', v => shape({ status: bool, message: optional(str) })(v) && (v.status ? obj(v.data) : v.data == null))
 checks.set('userApi_response', shape({ status: bool, message: optional(str), data: shape({ requestKey: str }) }))
-checks.set('userApi_showUpdateAlert', shape({ data: shape({ log: str, updateUrl: str }) }))
+checks.set('userApi_showUpdateAlert', shape({ data: shape({ log: str, updateUrl: optional(str) }) }))
 checks.set('userApi_openDevTools', v => empty(v) || shape({ data: empty, status: empty, message: empty })(v))
 checks.set('userApi_getProxy', empty)
 
