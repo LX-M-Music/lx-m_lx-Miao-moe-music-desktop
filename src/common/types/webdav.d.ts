@@ -1,6 +1,6 @@
 declare namespace LX {
   namespace WebDAV {
-    type Section = 'playlists' | 'downloadHistory' | 'downloadTasks' | 'settings' | 'dislike'
+    type Section = 'playlists' | 'settings' | 'dislike'
     type SharedSection = 'userApis' | 'cookies'
     type Item = Section | SharedSection
     type CookiePlatform = 'tx' | 'wy' | 'kg'
@@ -17,7 +17,7 @@ declare namespace LX {
     }
     interface SettingConflict { key: string, local: string, remote: string }
     interface IgnoreState { keys: string[], settings?: ConflictVersion, rows?: SettingConflict[] }
-    interface ConflictSnapshot { identity: string, coupledDownloads?: boolean, items: Partial<Record<Item, ConflictVersion>>, cookieConflicts?: CookieConflict[] }
+    interface ConflictSnapshot { identity: string, items: Partial<Record<Item, ConflictVersion>>, cookieConflicts?: CookieConflict[] }
     interface Resolution {
       selection: Partial<Record<Item, ConflictSide>>
       expected: ConflictSnapshot
@@ -26,8 +26,7 @@ declare namespace LX {
     }
     type Request = Exclude<Operation, 'resolve'> |
     { operation: 'test', config: ConnectionConfig } |
-    { operation: 'sync', skipDownloadRestore: true } |
-    { operation: 'resolve', resolution: Resolution, skipDownloadRestore?: boolean }
+    { operation: 'resolve', resolution: Resolution }
 
     interface Config {
       url: string
@@ -42,8 +41,6 @@ declare namespace LX {
 
     interface Data {
       playlists?: LX.Sync.List.ListData
-      downloadHistory?: LX.Download.ListItem[]
-      downloadTasks?: LX.Download.ListItem[]
       settings?: Partial<LX.AppSetting>
       dislike?: LX.Dislike.DislikeRules
     }
@@ -57,7 +54,7 @@ declare namespace LX {
 
     type ErrorCode = 'invalid_config' | 'disabled' | 'empty_selection' | 'busy' | 'network' | 'timeout'
     | 'auth' | 'http' | 'invalid_data' | 'too_large' | 'redirect' | 'conflict' | 'playlist_removals' | 'remote_changed'
-    | 'local_changed' | 'cookie_direction' | 'missing_remote' | 'missing_sections' | 'missing_validator' | 'downloads_running' | 'local_error'
+    | 'local_changed' | 'cookie_direction' | 'missing_remote' | 'missing_sections' | 'missing_validator' | 'local_error'
 
     interface Result {
       success: boolean

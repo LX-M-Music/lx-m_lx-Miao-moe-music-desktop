@@ -83,7 +83,7 @@ add('winMain_', 'cookie_login cookie_login_embedded cookie_login_embedded_cancel
 add('winMain_', 'qq_login_status', empty)
 add('winMain_', 'webdav_clear_cookie', oneOf('wy', 'tx', 'kg'))
 checks.set('winMain_qq_login_auth_failed', shape({ version: v => Number.isSafeInteger(v) && (v as number) >= 0, cookieTag: v => typeof v === 'string' && /^[a-f0-9]{64}$/.test(v) }))
-const webdavSections = oneOf('playlists', 'downloadHistory', 'downloadTasks', 'settings', 'dislike', 'userApis', 'cookies')
+const webdavSections = oneOf('playlists', 'settings', 'dislike', 'userApis', 'cookies')
 const webdavSectionMap = (check: Check): Check => v => obj(v) && Object.entries(v).every(([key, value]) => webdavSections(key) && check(value))
 const webdavDigest: Check = v => typeof v === 'string' && /^[a-f0-9]{64}$/.test(v)
 const webdavVersion = shape({ local: webdavDigest, remote: webdavDigest, remoteMissing: bool, target: optional(webdavDigest), base: optional(webdavDigest) })
@@ -97,7 +97,7 @@ const cookieConflicts: Check = v => Array.isArray(v) && v.length <= 3 && new Set
 }))
 const webdavResolution: Check = v => shape({
   selection: webdavSectionMap(webdavDirection),
-  expected: shape({ identity: webdavDigest, items: webdavSectionMap(webdavVersion), coupledDownloads: optional(bool), cookieConflicts: optional(cookieConflicts) }),
+  expected: shape({ identity: webdavDigest, items: webdavSectionMap(webdavVersion), cookieConflicts: optional(cookieConflicts) }),
   playlistChoices: optional(playlistChoices),
   cookieChoices: optional(cookieChoices),
 })(v) && (v.playlistChoices === undefined || (v.selection.playlists === undefined && !!v.expected.items.playlists)) && (v.cookieChoices === undefined || (v.selection.cookies === undefined && !!v.expected.items.cookies && !!v.expected.cookieConflicts))
@@ -105,8 +105,7 @@ const webdavTestConfig: Check = v => shape({ url: str, username: str, password: 
   Object.keys(v).length === 5
 add('winMain_', 'webdav_action', v => oneOf('test', 'upload', 'download', 'sync', 'inspect')(v) ||
   (shape({ operation: oneOf('test'), config: webdavTestConfig })(v) && Object.keys(v).length === 2) ||
-  shape({ operation: oneOf('sync'), skipDownloadRestore: oneOf(true) })(v) ||
-  shape({ operation: oneOf('resolve'), resolution: webdavResolution, skipDownloadRestore: optional(bool) })(v))
+  shape({ operation: oneOf('resolve'), resolution: webdavResolution })(v))
 add('winMain_', 'webdav_ignored_settings', v => v == null || shape({ key: str, ignored: bool })(v))
 add('winMain_', 'set_user_api', str)
 add('backup_', 'preview discard', str)

@@ -759,8 +759,6 @@ declare global {
       'sync.webdav.userApisWithMobile': boolean
       'sync.webdav.cookies': boolean
       'sync.webdav.cookiesWithMobile': boolean
-      'sync.webdav.downloadHistory': boolean
-      'sync.webdav.downloadTasks': boolean
       'sync.webdav.settings': boolean
       'sync.webdav.dislike': boolean
 

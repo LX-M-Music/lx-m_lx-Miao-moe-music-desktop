@@ -13,7 +13,7 @@ const constants = {
   QUALITYS: ['128k', '192k', '320k', 'flac', 'flac24bit', 'hires', 'master', 'atmos', 'wav', 'ape'],
 }
 const defaults = createLoader(builtins)('src/common/defaultSetting.ts').default
-const sections = ['playlists', 'downloadHistory', 'downloadTasks', 'settings', 'dislike']
+const sections = ['playlists', 'settings', 'dislike']
 
 async function fixture(t, selected = ['playlists'], { disk = false, adapters = {} } = {}) {
   const dav = await createDAV()
@@ -92,7 +92,7 @@ async function fixture(t, selected = ['playlists'], { disk = false, adapters = {
   }
   const load = createLoader(overrides)
   const dataModule = load('src/main/modules/webdav/data.ts')
-  const { isCompleted, portableDownloads, hash } = dataModule
+  const { hash } = dataModule
   overrides['./data'] = { ...dataModule, hash(value) {
     if (value && typeof value === 'object') {
       if (value.meta && typeof value.id === 'string') work.songHashes++
@@ -104,7 +104,6 @@ async function fixture(t, selected = ['playlists'], { disk = false, adapters = {
   const { WebDAVError } = load('src/main/modules/webdav/errors.ts')
   const revision = selected => JSON.stringify({
     playlists: selected.includes('playlists') ? local.playlists : undefined,
-    downloads: selected.some(section => section === 'downloadHistory' || section === 'downloadTasks') ? local.downloads : undefined,
     dislike: selected.includes('dislike') ? local.dislike : undefined,
   })
   Object.assign(global.lx.worker.dbService, {
@@ -114,28 +113,13 @@ async function fixture(t, selected = ['playlists'], { disk = false, adapters = {
       const data = {}
       if (selected.includes('playlists')) data.playlists = structuredClone(local.playlists)
       if (selected.includes('dislike')) data.dislike = local.dislike
-      if (selected.includes('downloadHistory')) data.downloadHistory = structuredClone(local.downloads.filter(isCompleted))
-      if (selected.includes('downloadTasks')) data.downloadTasks = structuredClone(local.downloads.filter(task => !isCompleted(task)))
       return { data, revision: revision(selected), revisions: Object.fromEntries(selected.map(section => [section, revision([section])])), appliedPlaylistWrite: structuredClone(local.applied.get(playlistTarget)) }
     },
     // The real database/file transaction is covered by backup-transaction.test.cjs.
     webdavRestore: async(root, data, files, selected, expected, write) => {
       if (revision(selected) !== expected) throw new WebDAVError('local_changed')
       const hashes = {}
-      if (data.downloadHistory !== undefined || data.downloadTasks !== undefined) {
-        if (local.downloads.some(task => ['run', 'waiting'].includes(task.status))) throw new WebDAVError('downloads_running')
-        const retained = local.downloads.filter(task => isCompleted(task) ? data.downloadHistory === undefined : data.downloadTasks === undefined)
-        const ids = new Set(retained.map(task => task.id))
-        for (const task of [...data.downloadHistory ?? [], ...data.downloadTasks ?? []]) {
-          if (ids.has(task.id)) continue
-          ids.add(task.id)
-          retained.push(structuredClone(task))
-        }
-        local.downloads = retained
-        local.writes.push('downloads')
-        if (data.downloadHistory !== undefined) hashes.downloadHistory = hash(portableDownloads(retained.filter(isCompleted)))
-        if (data.downloadTasks !== undefined) hashes.downloadTasks = hash(portableDownloads(retained.filter(task => !isCompleted(task))))
-      }
+      assert(!('downloadTasks' in data) && !('downloadHistory' in data), 'retired items never enter restore')
       if (data.playlists) {
         local.playlists = structuredClone(data.playlists)
         local.writes.push('playlists')
@@ -184,7 +168,7 @@ test('connection test creates nested UTF-8 directories, verifies credentials and
   assert.deepEqual(f.dav.errors, [])
 })
 
-test('all selected categories upload without credentials, local paths, cached URLs or download progress', async t => {
+test('all selected categories upload without credentials, local paths or download data', async t => {
   const f = await fixture(t, sections)
   f.settings['cookie.wy'] = 'secret-cookie'
   const result = await f.run('upload')
@@ -196,10 +180,8 @@ test('all selected categories upload without credentials, local paths, cached UR
   const mobile = JSON.parse(f.dav.files.get(f.dav.playlistFile))
   assert.equal(mobile.version, '2')
   assert.deepEqual(mobile.data, { ...f.local.playlists, tempList: [] })
-  assert.equal(remote.downloadHistory[0].status, 'completed')
-  assert.equal(remote.downloadTasks[0].status, 'pause')
+  assert(!Object.hasOwn(remote, 'downloadHistory') && !Object.hasOwn(remote, 'downloadTasks'))
   for (const secret of ['secret-cookie', 'pass word', 'expired.example', 'D:/local/', 'sync.webdav.', 'download.savePath']) assert(!text.includes(secret) && !JSON.stringify(mobile).includes(secret), secret)
-  assert.equal(remote.downloadTasks[0].downloaded, 0)
   assert.equal(f.dav.requests.find(req => req.method === 'PUT').headers['if-none-match'], '*')
 })
 
@@ -265,8 +247,8 @@ test('a conflict preserves its data and unselected fields while an unrelated upl
   assert.deepEqual(f.local.playlists.loveList.map(track => track.id), ['wy_local-edit'])
 })
 
-test('two conflicts in the same cloud file do not block an independent field or overwrite an unchecked one', async t => {
-  const f = await fixture(t, ['downloadTasks', 'settings', 'dislike'])
+test('a settings conflict in the same cloud file does not block an independent field or overwrite an unchecked one', async t => {
+  const f = await fixture(t, ['settings', 'dislike'])
   await f.run('upload')
   f.settings['player.volume'] = 0.35
   f.local.downloads.push(task('new-local-task'))
@@ -278,7 +260,7 @@ test('two conflicts in the same cloud file do not block an independent field or 
   f.dav.seed(remote)
 
   const partial = await f.run('sync')
-  assert.deepEqual(Object.keys(partial.conflictSnapshot.items).sort(), ['downloadTasks', 'settings'])
+  assert.deepEqual(Object.keys(partial.conflictSnapshot.items).sort(), ['settings'])
   assert.deepEqual(partial.uploaded, ['dislike'])
   assert.deepEqual(partial.downloaded, [])
   assert.deepEqual(JSON.parse(f.dav.files.get(f.dav.file)).data, { ...remote, dislike: f.local.dislike })
@@ -286,7 +268,7 @@ test('two conflicts in the same cloud file do not block an independent field or 
   const chosen = await f.run('resolve', { selection: { settings: 'local' }, expected: partial.conflictSnapshot })
   assert.deepEqual(chosen.uploaded, ['settings'])
   assert.deepEqual(chosen.downloaded, [])
-  assert.deepEqual(Object.keys(chosen.conflictSnapshot.items), ['downloadTasks'])
+  assert.deepEqual(Object.keys(chosen.conflictSnapshot.items), [])
   const after = JSON.parse(f.dav.files.get(f.dav.file)).data
   assert.equal(after.settings['player.volume'], 0.35)
   assert.deepEqual(after.downloadTasks, remote.downloadTasks)
@@ -445,7 +427,7 @@ test('an edit to another local section during a read does not block an independe
 })
 
 test('the real worker revision boundary permits multiple independent restores in one round', async t => {
-  const f = await fixture(t, ['playlists', 'downloadHistory', 'settings', 'dislike'])
+  const f = await fixture(t, ['playlists', 'settings', 'dislike'])
   const db = global.lx.worker.dbService
   const { webdavRead, webdavRevision, webdavRestore } = db
   const syncRevisions = f.load('src/main/worker/dbService/syncRevision.ts')
@@ -475,10 +457,10 @@ test('the real worker revision boundary permits multiple independent restores in
   Object.assign(db, worker)
 
   assert.equal((await f.run('upload')).success, true)
-  f.dav.seed({ playlists: playlists('new'), downloadHistory: [task('new', true)], settings: { 'player.volume': 0.63 }, dislike: 'remote' })
+  f.dav.seed({ playlists: playlists('new'), settings: { 'player.volume': 0.63 }, dislike: 'remote' })
   const result = await f.run('sync')
   assert.equal(result.success, true, JSON.stringify(result))
-  assert.deepEqual(result.downloaded, ['playlists', 'downloadHistory', 'settings', 'dislike'])
+  assert.deepEqual(result.downloaded, ['playlists', 'settings', 'dislike'])
   assert.deepEqual((await f.run('sync')).uploaded, [])
 })
 
@@ -501,40 +483,6 @@ test('an existing conflict must still be resolved if the user empties the local 
   assert.equal(f.local.playlists.defaultList[0].id, 'wy_remote')
 })
 
-test('history and task switches restore independently and leave the other category intact', async t => {
-  const f = await fixture(t, ['downloadHistory'])
-  const pending = structuredClone(f.local.downloads[1])
-  f.dav.seed({ downloadHistory: [task('7', true)], downloadTasks: [task('8')], settings: { 'player.volume': 0.2 } })
-  assert.equal((await f.run('download')).success, true)
-  assert.deepEqual(f.local.downloads.find(item => item.id === pending.id), pending)
-  assert.equal(f.stores.get('webdav-local-backup').data.downloadHistory[0].metadata.filePath, 'D:/local/1.mp3')
-  const history = f.local.downloads.find(item => item.id === 'task_7')
-  assert.equal(history.metadata.filePath, '')
-  assert.equal(history.metadata.url, null)
-  assert.equal(history.status, 'completed')
-  assert.equal(f.settings['player.volume'], defaults['player.volume'])
-  f.settings['sync.webdav.downloadHistory'] = false
-  f.settings['sync.webdav.downloadTasks'] = true
-  assert.equal((await f.run('download')).success, true)
-  assert.deepEqual(f.local.downloads.find(item => item.id === 'task_7'), history)
-  assert.equal(f.local.downloads.find(item => item.id === 'task_8').status, 'pause')
-  assert(!f.local.downloads.some(item => item.id === pending.id))
-})
-
-test('restored tasks are paused and same-ID entries cannot overwrite an unselected local category', async t => {
-  const f = await fixture(t, ['downloadTasks'])
-  const remote = task('3')
-  remote.status = 'run'
-  f.dav.seed({ downloadTasks: [task('1'), remote] })
-  const completed = structuredClone(f.local.downloads[0])
-  assert.equal((await f.run('download')).success, true)
-  assert.deepEqual(f.local.downloads[0], completed)
-  assert.equal(f.local.downloads[1].status, 'pause')
-  assert.equal(f.local.downloads[1].downloaded, 0)
-  assert.equal(f.local.downloads[1].metadata.url, null)
-  assert.equal((await f.run('sync')).success, true)
-})
-
 test('settings restore filters credentials and local preferences and applies regular settings', async t => {
   const f = await fixture(t, ['settings', 'dislike'])
   f.dav.seed({ settings: { 'player.volume': 0.25, 'sync.webdav.password': 'foreign', 'sync.enable': true, 'cookie.wy': 'foreign', 'download.savePath': 'Z:/foreign', 'network.proxy.enable': true }, dislike: '' })
@@ -547,13 +495,12 @@ test('settings restore filters credentials and local preferences and applies reg
 })
 
 test('corrupt, incomplete and unsafe remote data never partially overwrites selected data', async t => {
-  const f = await fixture(t, ['playlists', 'downloadTasks', 'settings'])
+  const f = await fixture(t, ['playlists', 'settings'])
   const cases = [
     '<html>login required</html>',
     JSON.stringify({ ...snapshot({}), version: 99 }),
     JSON.stringify(snapshot({ playlists: { defaultList: [] } })),
-    JSON.stringify(snapshot({ playlists: playlists('7'), downloadTasks: [{ ...task('7'), metadata: { ...task('7').metadata, fileName: '../escape.mp3' } }], settings: { 'player.volume': 0.1 } })),
-    JSON.stringify(snapshot({ playlists: playlists('7'), downloadTasks: [], settings: { 'player.volume': 'invalid' } })),
+    JSON.stringify(snapshot({ playlists: playlists('7'), settings: { 'player.volume': 'invalid' } })),
     JSON.stringify(snapshot({ playlists: { ...playlists('7'), userList: [{ id: 'default', name: 'bad', list: [] }] } })),
   ]
   for (const content of cases) {
@@ -597,43 +544,6 @@ test('local edits made during GET cancel a restore, and disabling all switches p
   assert.equal(f.dav.requests.length, requests)
   f.settings['sync.webdav.enable'] = false
   assert.equal((await f.run('upload')).error, 'disabled')
-})
-
-test('active downloads are never replaced and missing cloud data cannot clear local data', async t => {
-  const f = await fixture(t, ['downloadTasks'])
-  assert.equal((await f.run('download')).error, 'missing_remote')
-  f.local.downloads[1].status = 'run'
-  f.dav.seed({ downloadTasks: [] })
-  assert.equal((await f.run('download')).error, 'downloads_running')
-  assert.deepEqual(f.local.writes, [])
-})
-
-test('a download safety gate skips only download restores, preserves their baseline, and retries them later', async t => {
-  const f = await fixture(t, ['downloadHistory', 'downloadTasks', 'settings'])
-  assert.equal((await f.run('upload')).success, true)
-  const previous = structuredClone(f.stores.get('webdav').baseline.data)
-  const saved = JSON.parse(f.dav.files.get(f.dav.file)).data
-  saved.settings['player.volume'] = 0.25
-  saved.downloadHistory = [task('cloud-history', true)]
-  saved.downloadTasks = [task('cloud-task')]
-  f.dav.seed(saved)
-  f.local.downloads[1].status = 'run'
-  const active = structuredClone(f.local.downloads)
-
-  const partial = await f.run('sync', undefined, true)
-  assert.equal(partial.success, false)
-  assert.deepEqual(partial.downloaded, ['settings'])
-  assert.equal(f.settings['player.volume'], 0.25)
-  assert.deepEqual(f.local.downloads, active)
-  assert.deepEqual(f.stores.get('webdav').baseline.data.downloadHistory, previous.downloadHistory)
-  assert.deepEqual(f.stores.get('webdav').baseline.data.downloadTasks, previous.downloadTasks)
-
-  f.local.downloads[1].status = 'pause'
-  const retry = await f.run('sync')
-  assert.equal(retry.success, true)
-  assert.deepEqual(retry.downloaded, ['downloadHistory', 'downloadTasks'])
-  assert.deepEqual(f.local.downloads.map(task => task.id), ['task_cloud-history', 'task_cloud-task'])
-  assert.deepEqual(f.local.writes, ['settings', 'downloads'])
 })
 
 test('cross-origin redirects never forward credentials and servers without validators cannot overwrite a snapshot', async t => {
@@ -712,11 +622,11 @@ test('F02: Last-Modified is used when no ETag is supplied and changed remote con
 })
 
 test('F01: enabling a previously unselected category validates its cached body before applying it', async t => {
-  const f = await fixture(t, ['playlists', 'settings'])
-  f.dav.seed({ playlists: playlists('remote'), settings: {}, downloadTasks: [{ invalid: true }] })
+  const f = await fixture(t, ['playlists', 'dislike'])
+  f.dav.seed({ playlists: playlists('remote'), dislike: 'ok', settings: { 'player.volume': 'invalid' } })
   assert.equal((await f.run('download')).success, true)
   const writes = f.local.writes.length
-  f.settings['sync.webdav.downloadTasks'] = true
+  f.settings['sync.webdav.settings'] = true
   assert.equal((await f.run('download')).error, 'invalid_data')
   assert.equal(f.local.writes.length, writes)
   assert(f.dav.requests.at(-1).headers['if-none-match'])
@@ -894,102 +804,34 @@ test('WebDAV shares the three public list types while all five Cookie imports st
   assert.deepEqual(f.local.playlists.userList.slice(1), privateLists)
 })
 
-test('a completed download moving between tasks and history resolves both sections as a pair', async t => {
-  const f = await fixture(t, ['downloadHistory', 'downloadTasks', 'dislike'])
-  await f.run('upload')
-  const baseline = structuredClone(f.stores.get('webdav').baseline.data)
-  const data = JSON.parse(f.dav.files.get(f.dav.file)).data
-  data.downloadHistory.push(task('2', true))
-  data.downloadTasks = []
-  data.dislike = 'cloud rule'
-  f.dav.seed(data)
-  f.local.downloads.push(task('other-local'))
-  const pending = await f.run('sync')
-  assert.deepEqual(pending.downloaded, ['dislike'])
-  assert.equal(pending.conflictSnapshot.coupledDownloads, true)
-  assert.deepEqual(f.local.downloads.map(x => x.id), ['task_1', 'task_2', 'task_other-local'])
-  for (const section of ['downloadHistory', 'downloadTasks']) {
-    assert.deepEqual(f.stores.get('webdav').baseline.data[section], baseline[section])
-  }
-
-  const { runWebDAV: run } = f.restart()
-  const { conflictSnapshot: expected } = await run('inspect')
-  assert.equal(expected.coupledDownloads, true)
-  const partial = await run('resolve', { expected, selection: { downloadTasks: 'remote' } })
-  assert.equal(partial.error, 'remote_changed')
-  assert.deepEqual(partial.downloaded, [])
-  const mixed = await run('resolve', { expected, selection: { downloadTasks: 'remote', downloadHistory: 'local' } })
-  assert.equal(mixed.error, 'remote_changed')
-  assert.deepEqual(mixed.uploaded, [])
-  const fixed = await run('resolve', { expected, selection: { downloadTasks: 'remote', downloadHistory: 'remote' } })
-  assert.equal(fixed.success, true)
-  assert.deepEqual(fixed.downloaded, ['downloadHistory', 'downloadTasks'])
-  assert.deepEqual(f.local.downloads.map(x => [x.id, x.status]), [['task_1', 'completed'], ['task_2', 'completed']])
-
-  f.local.downloads.push(task('later', true))
-  const uploaded = await f.restart().runWebDAV('sync')
-  assert.equal(uploaded.success, true)
-  assert(JSON.parse(f.dav.files.get(f.dav.file)).data.downloadHistory.some(x => x.id === 'task_2'))
-})
-
 test('conflict preview finds rows after the display limit and reports a song shuffle', async t => {
-  const f = await fixture(t, ['playlists', 'downloadTasks', 'dislike'])
+  const f = await fixture(t, ['playlists', 'dislike'])
   const prefix = Array.from({ length: 15 }, (_, index) => `same-${index}`)
   f.local.playlists = playlists(...prefix, 'first', 'second')
-  f.local.downloads = [...prefix, 'old'].map(id => task(id))
   f.local.dislike = [...prefix, 'old'].join('\n')
   assert.equal((await f.run('upload')).success, true)
   f.local.playlists = playlists(...prefix, 'second', 'first')
-  f.local.downloads = [...prefix, 'local-only'].map(id => task(id))
   f.local.dislike = [...prefix, 'local-only'].join('\n')
   const remoteLists = playlists(...prefix, 'first', 'second')
   remoteLists.defaultList.reverse()
-  f.dav.seed({ playlists: remoteLists, downloadTasks: [...prefix, 'remote-only'].map(id => task(id)), dislike: [...prefix, 'remote-only'].join('\n') })
+  f.dav.seed({ playlists: remoteLists, dislike: [...prefix, 'remote-only'].join('\n') })
   assert.equal((await f.run('sync')).error, 'conflict')
   const { conflictDetails, diff } = await f.run('inspect')
-  assert.equal(conflictDetails.downloadTasks.local.length, 1)
-  assert.match(conflictDetails.downloadTasks.local[0], /local-only/)
-  assert.match(conflictDetails.downloadTasks.remote[0], /remote-only/)
   assert.deepEqual(conflictDetails.dislike, { local: ['local-only'], remote: ['remote-only'] })
   assert.equal(diff.total, 1)
   assert.equal(diff.changes[0].detailKind, 'order')
 })
 
 test('conflict preview exposes differences hidden by the same label or a long shared prefix', async t => {
-  const f = await fixture(t, ['downloadTasks', 'dislike'])
+  const f = await fixture(t, ['dislike'])
   const prefix = 'x'.repeat(126)
-  const withExtension = ext => {
-    const item = task('same-id')
-    item.metadata.ext = ext
-    return item
-  }
-  f.local.downloads = [withExtension('mp3')]
   f.local.dislike = prefix + 'initial'
   assert.equal((await f.run('upload')).success, true)
-  f.local.downloads = [withExtension('wav')]
   f.local.dislike = prefix + 'local-tail'
-  f.dav.seed({ downloadTasks: [withExtension('flac')], dislike: prefix + 'remote-tail' })
+  f.dav.seed({ dislike: prefix + 'remote-tail' })
   const { conflictDetails } = await f.run('inspect')
-  assert.match(conflictDetails.downloadTasks.local[0], /"ext":"wav"/)
-  assert.match(conflictDetails.downloadTasks.remote[0], /"ext":"flac"/)
   assert.match(conflictDetails.dislike.local[0], /local-tail/)
   assert.match(conflictDetails.dislike.remote[0], /remote-tail/)
-})
-
-test('a reconciled older cloud duplicate does not reopen a paired conflict after restart', async t => {
-  const f = await fixture(t, ['downloadHistory', 'downloadTasks'])
-  assert.equal((await f.run('upload')).success, true)
-  const remote = JSON.parse(f.dav.files.get(f.dav.file)).data
-  remote.downloadHistory.push(task('2', true))
-  f.dav.seed(remote)
-  f.local.downloads.push(task('other'))
-  const { conflictSnapshot: expected } = await f.run('inspect')
-  assert.equal(expected.coupledDownloads, true)
-  assert.equal((await f.run('resolve', { expected, selection: { downloadHistory: 'remote', downloadTasks: 'remote' } })).success, true)
-  const after = await f.restart().runWebDAV('sync')
-  assert.equal(after.success, true)
-  assert.deepEqual(after.conflictSnapshot.items, {})
-  assert.equal(f.local.downloads.find(x => x.id === 'task_2').status, 'completed')
 })
 
 const playlistIds = lists => lists.defaultList.map(track => track.meta.songId)
@@ -1719,14 +1561,14 @@ test('test connection uses only the supplied draft and leaves the saved connecti
   const saved = structuredClone(f.settings)
   const disk = structuredClone(f.stores.get('config_v2'))
   const draft = { ...f.dav.config, directory: 'draft-primary', playlistsDirectory: 'draft-mobile' }
-  assert.equal((await f.run('test', undefined, false, draft)).success, true)
+  assert.equal((await f.run('test', undefined, draft)).success, true)
   assert(f.dav.directories.has('/dav/draft-primary/'))
   assert(f.dav.directories.has('/dav/draft-mobile/'))
   assert.equal(f.dav.files.size, 0)
   assert.deepEqual(f.settings, saved)
   assert.deepEqual(f.stores.get('config_v2'), disk)
   const wrong = { ...draft, password: 'wrong-fixture-only' }
-  const result = await f.run('test', undefined, false, wrong)
+  const result = await f.run('test', undefined, wrong)
   assert.equal(result.error, 'auth')
   assert.deepEqual(f.settings, saved)
   assert.deepEqual(f.stores.get('config_v2'), disk)
@@ -1738,7 +1580,7 @@ test('test connection uses only the supplied draft and leaves the saved connecti
 test('test connection normalizes the two directories and probes a shared location only once', async t => {
   const f = await fixture(t, ['playlists', 'settings'])
   const draft = { ...f.dav.config, directory: '/same//folder/', playlistsDirectory: 'same/folder' }
-  assert.equal((await f.run('test', undefined, false, draft)).success, true)
+  assert.equal((await f.run('test', undefined, draft)).success, true)
   assert.equal(f.dav.requests.filter(req => req.method === 'PUT').length, 1)
   assert.equal(f.dav.requests.filter(req => req.method === 'DELETE').length, 1)
   assert.equal(f.dav.files.size, 0)
@@ -2179,28 +2021,6 @@ test('upstream backup rotation: preserves the previous two overwritten local sna
   assert.deepEqual(playlistIds(f.stores.get('webdav-local-backup-2').data.playlists), before)
 })
 
-test('malformed download item does not affect unrelated synchronization or overwrite the raw cloud data', async t => {
-  const f = await fixture(t, ['downloadHistory', 'downloadTasks', 'dislike'])
-  assert.equal((await f.run('upload')).success, true)
-  const before = structuredClone(f.local.downloads)
-  const baseline = structuredClone(f.stores.get('webdav').baseline.data)
-  const saved = JSON.parse(f.dav.files.get(f.dav.file)).data
-  const invalid = [{ invalid: true }]
-  saved.downloadTasks = invalid
-  saved.downloadHistory = [task('other', true)]
-  f.local.dislike = 'Changed only locally'
-  f.dav.seed(saved)
-  const partial = await f.run('sync')
-  assert.equal(partial.success, false)
-  assert.deepEqual(partial.uploaded, ['dislike'])
-  assert.deepEqual(f.local.downloads, before)
-  assert.deepEqual(JSON.parse(f.dav.files.get(f.dav.file)).data.downloadTasks, invalid)
-  assert.deepEqual(f.stores.get('webdav').baseline.data.downloadHistory, baseline.downloadHistory)
-  const retry = await f.run('sync')
-  assert.deepEqual(retry.uploaded, [])
-  assert.deepEqual(retry.downloaded, [])
-})
-
 test('pending ordinary conflict is returned without a last result', async t => {
   const f = await fixture(t, ['dislike'])
   f.dav.seed({ dislike: 'different cloud' })
@@ -2211,4 +2031,98 @@ test('pending ordinary conflict is returned without a last result', async t => {
   const result = await f.restart().getWebDAVLastResult()
   assert.equal(result.time, 0)
   assert.deepEqual(Object.keys(result.conflictSnapshot.items), ['dislike'])
+})
+
+test('retired download fields in old cloud files and configuration are inert with normal, forced and conflict sync', async t => {
+  const f = await fixture(t, ['settings', 'dislike'])
+  f.settings['sync.webdav.downloadHistory'] = true
+  f.settings['sync.webdav.downloadTasks'] = true
+  f.local.downloads[1].status = 'run'
+  const before = structuredClone(f.local.downloads)
+  await f.run('upload')
+  const data = JSON.parse(f.dav.files.get(f.dav.file)).data
+  assert(!('downloadHistory' in data) && !('downloadTasks' in data))
+  const legacy = { downloadHistory: [task('1', true), task('other', true)], downloadTasks: [task('2'), task('remote-task')] }
+  legacy.downloadHistory[0].metadata.fileName = 'other-machine.mp3'
+  legacy.downloadTasks[0].metadata.quality = 'flac'
+  f.dav.seed({ ...data, ...legacy, dislike: 'cloud' })
+  assert.deepEqual((await f.run('sync')).downloaded, ['dislike'])
+  assert.equal((await f.run('download')).success, true)
+  f.local.dislike = 'local'
+  assert.equal((await f.run('upload')).success, true)
+  for (const [key, value] of Object.entries(legacy)) assert.deepEqual(JSON.parse(f.dav.files.get(f.dav.file)).data[key], value)
+  assert.deepEqual(f.local.downloads, before)
+  let progressed = false
+  f.dav.control.beforeRequest = req => {
+    if (!progressed && req.method === 'GET' && req.url === f.dav.file) {
+      progressed = true
+      f.local.downloads[1].downloaded += 10
+    }
+  }
+  f.local.dislike = 'during download'
+  const synced = await f.run('sync')
+  assert.equal(synced.success, true)
+  assert.deepEqual(synced.uploaded, ['dislike'])
+  assert.equal(f.local.downloads[1].downloaded, before[1].downloaded + 10)
+  assert.equal(progressed, true)
+  const prior = f.dav.requests.length
+  f.settings['sync.webdav.settings'] = false
+  f.settings['sync.webdav.dislike'] = false
+  assert.equal((await f.run('sync')).error, 'empty_selection')
+  assert.equal(f.dav.requests.length, prior)
+})
+
+test('legacy status summaries hide retired items and retain pending supported conflicts and last success', async t => {
+  const f = await fixture(t, ['dislike'])
+  f.dav.seed({ dislike: 'different cloud' })
+  const conflict = await f.run('sync')
+  assert.equal(conflict.error, 'conflict')
+  const obsolete = { ...conflict, lastSuccess: 12345, uploaded: ['downloadTasks'], error: 'downloads_running' }
+  for (const storage of ['webdav-status', 'webdav']) {
+    delete f.stores.get('webdav-status').lastResult
+    delete f.stores.get('webdav').lastResult
+    f.stores.get(storage).lastResult = obsolete
+    const result = await f.restart().getWebDAVLastResult()
+    assert.equal(result.lastSuccess, 12345)
+    assert.equal(result.time, 0)
+    assert.deepEqual(result.uploaded, [])
+    assert.deepEqual(Object.keys(result.conflictSnapshot.items), ['dislike'])
+  }
+})
+
+test('a malformed settings item does not block dislike upload or change its raw content', async t => {
+  const f = await fixture(t, ['settings', 'dislike'])
+  assert.equal((await f.run('upload')).success, true)
+  const remote = JSON.parse(f.dav.files.get(f.dav.file)).data
+  remote.settings = { 'player.volume': 'invalid' }
+  remote.downloadTasks = { malformed: true }
+  f.dav.seed(remote)
+  f.local.dislike = 'Changed locally'
+  const partial = await f.run('sync')
+  assert.deepEqual(partial.uploaded, ['dislike'])
+  assert.equal(partial.success, false)
+  assert.deepEqual(JSON.parse(f.dav.files.get(f.dav.file)).data.settings, remote.settings)
+  assert.deepEqual(JSON.parse(f.dav.files.get(f.dav.file)).data.downloadTasks, remote.downloadTasks)
+  assert.deepEqual((await f.run('sync')).uploaded, [])
+})
+
+test('download naming and concurrency remain ordinary settings; local download directory stays local', async t => {
+  const f = await fixture(t, ['settings'])
+  f.settings['download.fileName'] = 'Name - Artist'
+  f.settings['download.maxDownloadNum'] = 2
+  f.settings['download.savePath'] = 'D:/fixture-private'
+  f.stores.get('config_v2').setting = structuredClone(f.settings)
+  assert.equal((await f.run('upload')).success, true)
+  const data = JSON.parse(f.dav.files.get(f.dav.file)).data
+  assert.equal(data.settings['download.fileName'], 'Name - Artist')
+  assert.equal(data.settings['download.maxDownloadNum'], 2)
+  assert(!('download.savePath' in data.settings))
+  data.settings['download.fileName'] = 'Artist - Name'
+  data.settings['download.maxDownloadNum'] = 4
+  data.settings['download.savePath'] = 'Other:/cloud'
+  f.dav.seed(data)
+  assert.equal((await f.run('sync')).success, true)
+  assert.equal(f.settings['download.fileName'], 'Artist - Name')
+  assert.equal(f.settings['download.maxDownloadNum'], 4)
+  assert.equal(f.settings['download.savePath'], 'D:/fixture-private')
 })

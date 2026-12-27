@@ -6,7 +6,7 @@ import { serializePublicConfig } from '@main/utils/credentials'
 import { STORE_NAMES } from '@common/constants'
 import { playlistDiff, SYNC_DIFF_PLAYLIST_SCOPE } from '@common/syncDiff'
 import { createClient, resolveConfig, type RemoteFile } from './client'
-import { hash, filterIgnoredSettings, mergeIgnoredCloudSettings, canIgnoreSetting, ignoreSettingKey, settingConflicts, normalizeData, normalizePlaylists, parseSnapshot, selectedSections, validateData } from './data'
+import { hash, filterIgnoredSettings, mergeIgnoredCloudSettings, canIgnoreSetting, ignoreSettingKey, settingConflicts, normalizeData, normalizePlaylists, parseSnapshot, selectedSections, SECTIONS, validateData } from './data'
 import { planPlaylists, planSync, type Baseline } from './plan'
 import { WebDAVError } from './errors'
 import { errorForTransport, getErrorInfo } from '@common/utils/errorMessage'
@@ -19,21 +19,20 @@ import { type AppliedPlaylistWrite, type PendingPlaylistWrite } from './playlist
 type Lists = LX.Sync.List.ListData
 
 const state = { busy: false }
-const downloadSections = ['downloadHistory', 'downloadTasks'] as const
-const isDownloadSection = (section: LX.WebDAV.Section) => downloadSections.some(item => item === section)
-const hasDownloadTransition = (local: LX.WebDAV.Data, remote: LX.WebDAV.Data) => {
-  const localHistoryIds = new Set(local.downloadHistory?.map(item => item.id))
-  const localTaskIds = new Set(local.downloadTasks?.map(item => item.id))
-  return (remote.downloadTasks?.some(item => localHistoryIds.has(item.id)) === true) ||
-    (remote.downloadHistory?.some(item => localTaskIds.has(item.id)) === true)
-}
 interface Restored { dislike?: string, hashes?: Partial<Record<LX.WebDAV.Section, string>> }
 // One bounded remote document. A 304 reuses its parsed data as well as its body.
 let cached: { identity: string, file: RemoteFile, snapshot: LX.WebDAV.Snapshot, normalized: LX.WebDAV.Data, validated: Set<LX.WebDAV.Section>, hashes: Partial<Record<LX.WebDAV.Section, string>> } | undefined
 let mobileCached: { identity: string, remoteFile: RemoteFile, parsed: ReturnType<typeof parseMobilePlaylists>, hash: string } | undefined
-const lastResult = (): LX.WebDAV.Result | null =>
-  getStore('webdav-status').get<LX.WebDAV.Result>('lastResult') ??
+const lastResult = (): LX.WebDAV.Result | null => {
+  const result = getStore('webdav-status').get<LX.WebDAV.Result>('lastResult') ??
   getStore('webdav').get<LX.WebDAV.Result>('lastResult') ?? null
+  if (!result) return null
+  const supported = new Set<string>([...SECTIONS, 'userApis', 'cookies'])
+  const items = [...result.uploaded, ...result.downloaded, ...result.sections ?? [], ...Object.keys(result.conflictSnapshot?.items ?? {}),
+    ...(result.failures ?? []).flatMap(failure => failure.sections)]
+  if (items.every(item => supported.has(item)) && String(result.error) !== 'downloads_running') return result
+  return result.lastSuccess ? { operation: 'sync', success: true, time: 0, uploaded: [], downloaded: [], lastSuccess: result.lastSuccess } : null
+}
 const saveLastResult = async(status: LX.WebDAV.Result) => {
   await getStore('webdav-status').set('lastResult', status)
   const storage = getStore('webdav')
@@ -61,7 +60,7 @@ export const getWebDAVLastResult = async(): Promise<LX.WebDAV.Result | null> => 
         items.cookies = cookieConflictVersion(cookieConflicts, hash([targets.cookies, settings['sync.webdav.password']]))
       } else delete items.cookies
     }
-    if (Object.keys(items).length) result ??= { operation: 'sync', success: false, error: 'conflict', time: 0, uploaded: [], downloaded: [] }
+    if (Object.keys(items).length && !result?.time) result = { ...result, operation: 'sync', success: false, error: 'conflict', time: 0, uploaded: [], downloaded: [] }
     return result ? { ...result, conflictSnapshot: { identity, items, ...(cookieConflicts?.length ? { cookieConflicts } : {}) } } : null
   } catch { return result }
 }
@@ -182,34 +181,33 @@ export const updateWebDAVIgnoredSetting = async(key: string, ignored: boolean): 
   } finally { state.busy = false }
 }
 
-const conflictRows = <T>(local: T[], remote: T[], key: (value: T) => string, label: (value: T) => string, detail: (value: T) => string) => {
-  const left = local.map(key)
-  const right = remote.map(key)
-  const diff = (values: T[], keys: string[], other: string[]) => {
+const conflictRows = (local: string[], remote: string[]) => {
+  const diff = (values: string[], other: string[]) => {
     const counts = new Map<string, number>()
-    for (const id of other) counts.set(id, (counts.get(id) ?? 0) + 1)
-    const rows: T[] = []
-    for (const [index, id] of keys.entries()) {
-      const count = counts.get(id) ?? 0
-      if (count) counts.set(id, count - 1)
-      else if (rows.length < 15) rows.push(values[index])
+    for (const value of other) counts.set(value, (counts.get(value) ?? 0) + 1)
+    const rows: string[] = []
+    for (const value of values) {
+      const count = counts.get(value) ?? 0
+      if (count) counts.set(value, count - 1)
+      else if (rows.length < 15) rows.push(value)
     }
     return rows
   }
-  const localRows = diff(local, left, right)
-  const remoteRows = diff(remote, right, left)
+  const localRows = diff(local, remote)
+  const remoteRows = diff(remote, local)
   if (!localRows.length && !remoteRows.length) {
-    const first = left.findIndex((id, index) => id !== right[index])
+    const first = local.findIndex((value, index) => value !== remote[index])
     if (first >= 0) {
       localRows.push(local[first])
       remoteRows.push(remote[first])
     }
   }
+  const label = (value: string) => value.slice(0, 120) || '—'
   const result = { local: localRows.map(label), remote: remoteRows.map(label) }
   for (const [i, row] of localRows.entries()) {
     if (i >= remoteRows.length || result.local[i] !== result.remote[i]) continue
-    const before = detail(row)
-    const after = detail(remoteRows[i])
+    const before = row
+    const after = remoteRows[i]
     let first = 0
     while (first < before.length && before[first] === after[first]) first++
     const start = Math.max(0, first - 32)
@@ -223,13 +221,7 @@ const conflictRows = <T>(local: T[], remote: T[], key: (value: T) => string, lab
 const conflictDetail = (section: LX.WebDAV.Section, local: LX.WebDAV.Data, remote: LX.WebDAV.Data) => {
   if (section === 'dislike') {
     const lines = (raw?: string) => raw ? raw.split('\n') : []
-    return conflictRows(lines(local.dislike), lines(remote.dislike), value => value, value => value.slice(0, 120) || '—', value => value)
-  }
-  if (section === 'downloadHistory' || section === 'downloadTasks') {
-    return conflictRows(local[section] ?? [], remote[section] ?? [], hash, ({ id, metadata, status }) =>
-      `${metadata.musicInfo.name.slice(0, 80)} · ${metadata.musicInfo.singer.slice(0, 80)} · ${metadata.quality} · ${metadata.fileName.slice(0, 80)} · ${status} · ${id.slice(-32)}`,
-    value => JSON.stringify(value),
-    )
+    return conflictRows(lines(local.dislike), lines(remote.dislike))
   }
   const list = (data: LX.WebDAV.Data): string[] => {
     switch (section) {
@@ -249,7 +241,7 @@ const conflictDetail = (section: LX.WebDAV.Section, local: LX.WebDAV.Data, remot
 const recordError = (result: LX.WebDAV.Result, error: unknown, sections?: LX.WebDAV.Item[]) => {
   const known = error instanceof WebDAVError
   const { code } = known ? { code: error.code } : getErrorInfo(error)
-  const errorCode = known || ['local_changed', 'downloads_running', 'invalid_data'].includes(code) ? code as LX.WebDAV.ErrorCode : 'local_error'
+  const errorCode = known || ['local_changed', 'invalid_data'].includes(code) ? code as LX.WebDAV.ErrorCode : 'local_error'
   if (sections?.length) (result.failures ??= []).push({ sections, error: errorCode })
   if (result.error) return
   result.error = errorCode
@@ -343,7 +335,7 @@ const syncAdditionalItems = async(settings: LX.AppSetting, result: LX.WebDAV.Res
   result.conflictSnapshot = { ...result.conflictSnapshot, identity, items, ...(result.cookieConflicts?.length ? { cookieConflicts: result.cookieConflicts } : {}) }
 }
 
-export const runWebDAV = async(operation: LX.WebDAV.Operation, resolution?: LX.WebDAV.Resolution, skipDownloadRestore = false, testConfig?: LX.WebDAV.ConnectionConfig): Promise<LX.WebDAV.Result> => {
+export const runWebDAV = async(operation: LX.WebDAV.Operation, resolution?: LX.WebDAV.Resolution, testConfig?: LX.WebDAV.ConnectionConfig): Promise<LX.WebDAV.Result> => {
   const result: LX.WebDAV.Result = { success: false, operation, time: Date.now(), uploaded: [], downloaded: [] }
   if (state.busy) return { ...result, error: 'busy' }
   state.busy = true
@@ -456,16 +448,8 @@ export const runWebDAV = async(operation: LX.WebDAV.Operation, resolution?: LX.W
           return false
         }
       }
-      const retainValid = <T extends LX.WebDAV.Section>(items: T[], data: LX.WebDAV.Data, alreadyValidated = new Set<LX.WebDAV.Section>()) => {
-        const valid = items.filter(section => alreadyValidated.has(section) || validSection(data, section))
-        // Only the paired download categories depend on each other while migrating a task to history.
-        if (downloadSections.every(section => configuredSections.includes(section)) &&
-          !downloadSections.every(section => valid.some(item => item === section))) {
-          for (const section of valid.filter(isDownloadSection)) recordError(result, new WebDAVError('invalid_data', [section]), [section])
-          return valid.filter(section => !isDownloadSection(section))
-        }
-        return valid
-      }
+      const retainValid = <T extends LX.WebDAV.Section>(items: T[], data: LX.WebDAV.Data, alreadyValidated = new Set<LX.WebDAV.Section>()) =>
+        items.filter(section => alreadyValidated.has(section) || validSection(data, section))
       sections = retainValid(sections, sharedRaw)
       primarySections = primarySections.filter(section => sections.includes(section))
       syncPlaylists = sections.includes('playlists')
@@ -571,14 +555,6 @@ export const runWebDAV = async(operation: LX.WebDAV.Operation, resolution?: LX.W
       let fineDetails = playlist?.details
       let playlistExecution = playlist?.execution
 
-      // A task can become history without changing ID. Restoring only one side
-      // of that move can suppress the incoming row, then delete the retained one.
-      const coupledDownloads = !manual && downloadSections.every(section => sections.includes(section)) &&
-        hasDownloadTransition(local, remoteData) &&
-        (downloadSections.some(section => conflicts.has(section)) ||
-          ([plan.upload, plan.download].some(direction => direction.some(isDownloadSection)) &&
-            ![plan.upload, plan.download].some(direction => downloadSections.every(section => direction.includes(section)))))
-      if (coupledDownloads) for (const section of downloadSections) conflicts.add(section)
       const version = (section: LX.WebDAV.Section): LX.WebDAV.ConflictVersion => ({
         local: localHashes[section],
         remote: remoteHashes[section]!,
@@ -616,7 +592,7 @@ export const runWebDAV = async(operation: LX.WebDAV.Operation, resolution?: LX.W
             if (section === 'settings') result.settingConflicts = settingConflicts(local.settings, remoteData.settings)
           }
         }
-        result.conflictSnapshot = { identity, items, ...(coupledDownloads && downloadSections.every(section => conflicts.has(section)) ? { coupledDownloads: true } : {}) }
+        result.conflictSnapshot = { identity, items }
         result.conflictDetails = details
         if (conflicts.has('playlists') && (operation === 'inspect' || operation === 'resolve')) {
           result.playlistConflicts = fineDetails
@@ -648,18 +624,7 @@ export const runWebDAV = async(operation: LX.WebDAV.Operation, resolution?: LX.W
           return !!expected && sameTarget && expected.local === current.local && expected.remote === current.remote &&
             expected.remoteMissing === current.remoteMissing && (section !== 'settings' || expected.base === current.base) && (direction !== 'remote' || !current.remoteMissing)
         }
-        const linkedChoice = coupledDownloads || resolution.expected.coupledDownloads === true
-        if (chosen.some(isDownloadSection) && linkedChoice) {
-          const direction = resolution.selection.downloadHistory
-          if (!coupledDownloads || !resolution.expected.coupledDownloads || !direction ||
-            direction !== resolution.selection.downloadTasks || !downloadSections.every(section => matches(section, direction))) {
-            recordError(result, new WebDAVError('remote_changed'), [...downloadSections])
-          } else {
-            (direction === 'local' ? upload : download).push(...downloadSections)
-          }
-        }
         for (const section of chosen) {
-          if (linkedChoice && isDownloadSection(section)) continue
           const direction = resolution.selection[section]
           if (!matches(section, direction) || (section === 'playlists' && !conflicts.has(section))) {
             recordError(result, new WebDAVError('remote_changed'), [section])
@@ -672,14 +637,6 @@ export const runWebDAV = async(operation: LX.WebDAV.Operation, resolution?: LX.W
           } else if (direction === 'local') upload.push(section)
           else if (direction === 'remote') download.push(section)
           else recordError(result, new WebDAVError('remote_changed'), [section])
-        }
-      }
-
-      if (skipDownloadRestore && independent) {
-        const blocked: LX.WebDAV.Section[] = download.filter(section => section === 'downloadHistory' || section === 'downloadTasks')
-        if (blocked.length) {
-          recordError(result, new WebDAVError('downloads_running'), blocked)
-          download.splice(0, download.length, ...download.filter(section => !blocked.includes(section)))
         }
       }
 
@@ -821,7 +778,7 @@ export const runWebDAV = async(operation: LX.WebDAV.Operation, resolution?: LX.W
             } catch (error) {
               if (!independent) throw error
               unchanged = []
-              const groups = [primaryUpload.filter(isDownloadSection), ...primaryUpload.filter(section => !isDownloadSection(section)).map(section => [section])]
+              const groups = primaryUpload.map(section => [section])
               for (const group of groups) await safeRun(group, async() => { unchanged.push(...group) })
               if (unchanged.length) await checkUpload()
             }
@@ -859,7 +816,7 @@ export const runWebDAV = async(operation: LX.WebDAV.Operation, resolution?: LX.W
         if (restoreSections.length) {
           await backupLocal(Object.fromEntries(restoreSections.map(section => [section, section === 'settings' ? normalizeData(raw, ['settings']).settings : raw[section]])))
           const groups = independent
-            ? [restoreSections.filter(isDownloadSection), ...restoreSections.filter(section => !isDownloadSection(section)).map(section => [section])]
+            ? restoreSections.map(section => [section])
             : [restoreSections]
           for (const group of groups) {
             await safeRun(group, async() => {

@@ -196,8 +196,6 @@ const defaultSetting: LX.AppSetting = {
   'sync.webdav.userApisWithMobile': false,
   'sync.webdav.cookies': false,
   'sync.webdav.cookiesWithMobile': false,
-  'sync.webdav.downloadHistory': false,
-  'sync.webdav.downloadTasks': false,
   'sync.webdav.settings': false,
   'sync.webdav.dislike': false,
 

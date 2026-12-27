@@ -1,9 +1,13 @@
+import { appSetting } from './setting'
 import { reactive } from '@common/utils/vueTools'
 import { runWebDAV, getWebDAVLastResult } from '@renderer/utils/ipc'
-import { appSetting } from './setting'
-import { withDownloadListSync } from './download/action'
 import { errorForTransport } from '@common/utils/errorMessage'
 import { beginSync, finishSync } from './syncStatus'
+
+export const mobileSections = ['playlists', 'userApis', 'cookies'] as const
+export const ordinarySections = ['settings', 'dislike'] as const
+export const sections = [...mobileSections, ...ordinarySections] as const
+export const selectedSections = () => sections.filter(section => appSetting[`sync.webdav.${section}`])
 
 export const webdav = reactive<{
   busy: boolean
@@ -72,22 +76,7 @@ export const runWebDAVAction = async(operation: LX.WebDAV.Operation, resolution?
   if (operation !== 'inspect') beginSync(key, operation === 'test' ? 'WebDAV 连接测试' : 'WebDAV')
   let result: LX.WebDAV.Result
   try {
-    const applyDownloads = ((operation === 'sync' || operation === 'download') &&
-      (appSetting['sync.webdav.downloadHistory'] || appSetting['sync.webdav.downloadTasks'])) ||
-      (operation === 'resolve' && (resolution?.selection.downloadHistory === 'remote' || resolution?.selection.downloadTasks === 'remote'))
-    if (!applyDownloads) result = await runWebDAV(operation, resolution, false, testConfig)
-    else {
-      let sent = false
-      try {
-        result = await withDownloadListSync(async() => {
-          sent = true
-          return runWebDAV(operation, resolution)
-        })
-      } catch (error) {
-        if (sent || operation === 'download' || !(error instanceof Error) || error.message !== 'downloads_running') throw error
-        result = await runWebDAV(operation, resolution, true)
-      }
-    }
+    result = await runWebDAV(operation, resolution, testConfig)
   } catch (error) {
     result = {
       success: false,
@@ -95,7 +84,7 @@ export const runWebDAVAction = async(operation: LX.WebDAV.Operation, resolution?
       time: Date.now(),
       uploaded: [],
       downloaded: [],
-      error: error instanceof Error && error.message === 'downloads_running' ? 'downloads_running' : 'local_error',
+      error: 'local_error',
       diagnostic: errorForTransport(error).message,
     }
   } finally {
