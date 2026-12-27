@@ -1082,6 +1082,7 @@
   "setting__list_add_music_location_type_bottom": "底部",
   "setting__list_add_music_location_type_top": "顶部",
   "setting__list_click_action": "双击列表里的歌曲时自动切换到当前列表播放（仅对「歌单」和「排行榜」有效）",
+  "setting__list_show_cover": "显示列表中的歌曲封面",
   "setting__list_cover_size": "列表封面大小",
   "setting__list_cover_size_max": "最高支持 100px",
   "setting__list_cover_size_min": "最低支持 20px",

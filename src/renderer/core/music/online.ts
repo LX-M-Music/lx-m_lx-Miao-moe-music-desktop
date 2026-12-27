@@ -1,4 +1,5 @@
 import { updateListMusics } from '@renderer/store/list/action'
+import { directCover } from '@renderer/utils/musicCover'
 import { allMusicList } from '@renderer/store/list/state'
 import { isMusicFreeSource } from '@common/musicFree'
 import { isAccountFirst } from '@common/sourceRoutes'
@@ -122,7 +123,8 @@ export const getPicUrl = async({ musicInfo, listId, isRefresh, allowToggleSource
   allowToggleSource?: boolean
   onToggleSource?: (musicInfo?: LX.Music.MusicInfoOnline) => void
 }): Promise<string> => {
-  if (musicInfo.meta.picUrl && !isRefresh) return musicInfo.meta.picUrl
+  const direct = !isRefresh && directCover(musicInfo)
+  if (direct) return direct
   return handleGetOnlinePicUrl({ musicInfo, onToggleSource, isRefresh, allowToggleSource }).then(({ url, musicInfo: targetMusicInfo, isFromCache }) => {
     // picRequest = null
     if (listId) {

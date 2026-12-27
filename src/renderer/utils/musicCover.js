@@ -6,6 +6,7 @@
  * 结果按「source__id」缓存，请求并发受限避免触发平台限流。
  */
 import musicSdk from '@renderer/utils/musicSdk'
+import { miguCoverUrl } from './musicSdk/mg/coverUrl'
 import { userApi } from '@renderer/store'
 import { toOldMusicInfo } from '@renderer/utils'
 import { reactive } from '@common/utils/vueTools'
@@ -18,6 +19,11 @@ const localPending = new Map()
 const queue = []
 let activeCount = 0
 const MAX_CONCURRENT = 5
+
+// 已收藏的咪咕歌曲可能仍保存着旧版歌单的相对路径。
+export const directCover = info => info.source === 'mg'
+  ? miguCoverUrl(info.meta?.picUrl) || miguCoverUrl(info.img)
+  : info.meta?.picUrl || info.img
 
 // 全局封面显示缓存（跨组件持久化）
 const coverDisplayCache = reactive(new Map())
@@ -47,7 +53,8 @@ export const getCachedCoverUrl = (item) => {
   if (!info) return ''
   // 本地文件可能已移除标签，先异步核对文件，避免瞬间显示旧的在线封面。
   if (info.source === 'local') return ''
-  if (info.img || info.meta?.picUrl) return info.img || info.meta?.picUrl
+  const direct = directCover(info)
+  if (direct) return direct
   const key = `${info.source}__${info.id}`
   if (coverDisplayCache.has(key)) return coverDisplayCache.get(key)
   // 尝试从底层缓存获取
@@ -64,16 +71,11 @@ export const getCachedCoverUrl = (item) => {
  * @param item 歌曲信息
  */
 export const prefetchCover = (item) => {
-  if (item.source !== 'local' && (item.img || item.meta?.picUrl)) return
+  if (item.source !== 'local' && directCover(item)) return
   const key = `${item.source}__${item.id}`
   if (coverDisplayCache.has(key) || coverCache.has(key) || pending.has(key)) return
   getMusicCoverUrl(item).catch(() => {})
 }
-
-/**
- * 获取用于错误判断的 key
- */
-export const getCoverKey = (item) => `${item.source}__${item.id}`
 
 const runTask = () => {
   while (activeCount < MAX_CONCURRENT && queue.length) {
@@ -163,7 +165,7 @@ const getLocalCoverUrl = (info) => {
 
 const getSourceCoverUrl = (info) => {
   // 歌曲信息自带的封面（新格式 meta.picUrl，旧字段 img）
-  const direct = info.meta?.picUrl || info.img
+  const direct = directCover(info)
   if (direct) return Promise.resolve(direct)
   const key = `${info.source}__${info.id}`
   if (coverCache.has(key)) return Promise.resolve(coverCache.get(key))

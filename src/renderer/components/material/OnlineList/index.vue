@@ -12,9 +12,9 @@
                 @click="handleListItemClick($event, index)" @contextmenu="handleListItemRightClick($event, index)"
               >
                 <div class="list-item-cell no-select num" style="flex: 0 0 var(--music-column-index);" data-music-cell="index" @click.stop>{{ index + 1 }}</div>
-                <div class="list-item-cell no-select" :class="$style.cover" style="flex: 0 0 var(--music-column-cover); padding: 0 6px;" data-music-cell="cover">
-                  <common-cover-image v-if="!coverErrorSet.has(getCoverKey(item))" :music-info="item" :size="appSetting['list.coverSize']" :alt="item.name" @error="handleCoverError(item)" />
-                  <svg v-else version="1.1" xmlns="http://www.w3.org/2000/svg" xlink="http://www.w3.org/1999/xlink" width="60%" height="60%" viewBox="0 0 24 24" space="preserve">
+                <div v-if="appSetting['list.isShowCover']" class="list-item-cell no-select" :class="$style.cover" style="flex: 0 0 var(--music-column-cover); padding: 0 6px;" data-music-cell="cover">
+                  <common-cover-image :music-info="item" :size="appSetting['list.coverSize']" :alt="item.name" />
+                  <svg version="1.1" xmlns="http://www.w3.org/2000/svg" xlink="http://www.w3.org/1999/xlink" width="60%" height="60%" viewBox="0 0 24 24" space="preserve">
                     <use xlink:href="#icon-music" />
                   </svg>
                 </div>
@@ -60,9 +60,9 @@
                 @click="handleListItemClick($event, index)" @contextmenu="handleListItemRightClick($event, index)"
               >
                 <div class="list-item-cell no-select num" style="flex: 0 0 var(--music-column-index);" data-music-cell="index" @click.stop>{{ index + 1 }}</div>
-                <div class="list-item-cell no-select" :class="$style.cover" style="flex: 0 0 var(--music-column-cover); padding: 0 6px;" data-music-cell="cover">
-                  <common-cover-image v-if="!coverErrorSet.has(getCoverKey(item))" :music-info="item" :size="appSetting['list.coverSize']" :alt="item.name" @error="handleCoverError(item)" />
-                  <svg v-else version="1.1" xmlns="http://www.w3.org/2000/svg" xlink="http://www.w3.org/1999/xlink" width="60%" height="60%" viewBox="0 0 24 24" space="preserve">
+                <div v-if="appSetting['list.isShowCover']" class="list-item-cell no-select" :class="$style.cover" style="flex: 0 0 var(--music-column-cover); padding: 0 6px;" data-music-cell="cover">
+                  <common-cover-image :music-info="item" :size="appSetting['list.coverSize']" :alt="item.name" />
+                  <svg version="1.1" xmlns="http://www.w3.org/2000/svg" xlink="http://www.w3.org/1999/xlink" width="60%" height="60%" viewBox="0 0 24 24" space="preserve">
                     <use xlink:href="#icon-music" />
                   </svg>
                 </div>
@@ -126,10 +126,9 @@
 <script>
 import { clipboardWriteText } from '@common/utils/electron'
 import { assertApiSupport } from '@renderer/store/utils'
-import { computed, reactive, ref } from '@common/utils/vueTools'
+import { computed, ref } from '@common/utils/vueTools'
 import { qualityList } from '@renderer/store'
 import { getVerifiedMaxQuality } from '@renderer/core/music/qualityProbe'
-import { getCoverKey } from '@renderer/utils/musicCover'
 import useList from './useList'
 import useMenu from './useMenu'
 import usePlay from './usePlay'
@@ -301,10 +300,6 @@ export default {
       return (qualityList.value[item.source] ?? []).includes(quality)
     }
 
-    const coverErrorSet = reactive(new Set())
-    const handleCoverError = (item) => {
-      coverErrorSet.add(getCoverKey(item))
-    }
     const qualityBadgeLabel = (item) => {
       // 播放前由官方详情接口补全 master/atmos，结果写回缓存后徽标自动刷新
       const maxQ = getVerifiedMaxQuality(item, qualityList.value[item.source] ?? [])
@@ -358,9 +353,6 @@ export default {
       appSetting,
       hasQuality,
       qualityBadgeLabel,
-      getCoverKey,
-      coverErrorSet,
-      handleCoverError,
       canOpenEntity,
       getSingerNames,
       openEntityDetail,

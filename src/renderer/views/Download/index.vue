@@ -27,9 +27,9 @@
                 <div v-else class="num">{{ index + 1 }}</div>
               </transition>
             </div>
-            <div class="list-item-cell no-select" :class="$style.cover" style="flex: 0 0 var(--music-column-cover); padding: 0 6px;" data-music-cell="cover">
-              <common-cover-image v-if="!coverErrorSet.has(getCoverKey(item))" :music-info="item.metadata.musicInfo" :size="appSetting['list.coverSize']" alt="" @error="handleCoverError(item)" />
-              <svg v-else version="1.1" xmlns="http://www.w3.org/2000/svg" xlink="http://www.w3.org/1999/xlink" width="60%" height="60%" viewBox="0 0 24 24" space="preserve">
+            <div v-if="appSetting['list.isShowCover']" class="list-item-cell no-select" :class="$style.cover" style="flex: 0 0 var(--music-column-cover); padding: 0 6px;" data-music-cell="cover">
+              <common-cover-image :music-info="item.metadata.musicInfo" :size="appSetting['list.coverSize']" alt="" />
+              <svg version="1.1" xmlns="http://www.w3.org/2000/svg" xlink="http://www.w3.org/1999/xlink" width="60%" height="60%" viewBox="0 0 24 24" space="preserve">
                 <use xlink:href="#icon-music" />
               </svg>
             </div>
@@ -68,7 +68,7 @@
 <script>
 // import { checkPath, openDirInExplorer, openUrl } from '@common/utils/electron'
 
-import { ref, reactive, computed } from '@common/utils/vueTools'
+import { ref, computed } from '@common/utils/vueTools'
 import useListInfo from './useListInfo'
 import useList from './useList'
 import useTab from './useTab'
@@ -217,12 +217,6 @@ export default {
       }
     }
 
-    const coverErrorSet = reactive(new Set())
-    const getCoverKey = (item) => `${item.metadata.musicInfo.source}__${item.metadata.musicInfo.id}`
-    const handleCoverError = (item) => {
-      coverErrorSet.add(getCoverKey(item))
-    }
-
     const getName = (downloadInfo) => {
       const { metadata } = downloadInfo
       const name = metadata.fileAllocated
@@ -283,9 +277,6 @@ export default {
       isLoading,
       loadError,
       loadList,
-      getCoverKey,
-      coverErrorSet,
-      handleCoverError,
     }
   },
 }

@@ -567,6 +567,9 @@ declare global {
        */
       'list.actionButtonsVisible': boolean
 
+      /** 是否显示歌曲列表封面列 */
+      'list.isShowCover': boolean
+
       /**
        * 列表封面大小（像素）
        */

@@ -11,7 +11,9 @@ dd
     base-checkbox(id="setting_list_scroll_enable" :model-value="appSetting['list.isSaveScrollLocation']" :label="$t('setting__list_scroll')" @update:model-value="updateSetting({'list.isSaveScrollLocation': $event})")
   .gap-top
     base-checkbox(id="setting_list_clickAction_enable" :model-value="appSetting['list.isClickPlayList']" :label="$t('setting__list_click_action')" @update:model-value="updateSetting({'list.isClickPlayList': $event})")
-dd
+  .gap-top
+    base-checkbox(id="setting_list_show_cover" :model-value="appSetting['list.isShowCover']" :label="$t('setting__list_show_cover')" @update:model-value="updateSetting({'list.isShowCover': $event})")
+dd(v-if="appSetting['list.isShowCover']")
   h3#list_cover_size {{ $t('setting__list_cover_size') }}
   .setting-row
     input.gap-left(

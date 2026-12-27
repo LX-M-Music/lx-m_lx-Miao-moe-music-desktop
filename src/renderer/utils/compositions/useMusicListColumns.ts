@@ -22,10 +22,13 @@ const useMusicListColumns = (kind: 'music' | 'download', actionsVisible: Ref<boo
     } catch {}
     return {}
   })
-  const key = computed(() => kind == 'download' ? 'download' : actionsVisible.value ? 'music' : 'musicCompact')
+  const key = computed(() => {
+    const base = kind == 'download' ? 'download' : actionsVisible.value ? 'music' : 'musicCompact'
+    return appSetting['list.isShowCover'] ? base : `${base}NoCover`
+  })
   const columns = computed<Column[]>(() => [
     { id: 'index', label: '#', fraction: 0.05, min: 28 },
-    { id: 'cover', label: 'music_cover', fraction: 0, min: 0 },
+    ...(appSetting['list.isShowCover'] ? [{ id: 'cover', label: 'music_cover', fraction: 0, min: 0 }] : []),
     { id: 'name', label: 'music_name', fraction: 0, min: 72 },
     ...(kind == 'download' ? [
       { id: 'progress', label: 'download__progress', fraction: 0.17, min: 70 },
@@ -49,7 +52,8 @@ const useMusicListColumns = (kind: 'music' | 'download', actionsVisible: Ref<boo
     if (draft.value) return draft.value
     const saved = savedLayouts.value[key.value]
     const preferred = columns.value.map(column => column.id == 'cover' ? coverWidth.value : availableWidth.value * column.fraction)
-    preferred[2] = Math.max(1, availableWidth.value - preferred.reduce((sum, value) => sum + value, 0))
+    const nameIndex = columns.value.findIndex(column => column.id == 'name')
+    preferred[nameIndex] = Math.max(1, availableWidth.value - preferred.reduce((sum, value) => sum + value, 0))
     if (saved && columns.value.every(column => Number.isFinite(saved[column.id]) && saved[column.id] > 0)) {
       const total = columns.value.reduce((sum, column) => sum + saved[column.id], 0)
       columns.value.forEach((column, index) => { preferred[index] = availableWidth.value * saved[column.id] / total })

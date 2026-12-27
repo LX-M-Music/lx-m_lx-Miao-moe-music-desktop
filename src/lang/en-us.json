@@ -1081,6 +1081,7 @@
   "setting__list_add_music_location_type_bottom": "Bottom",
   "setting__list_add_music_location_type_top": "Top",
   "setting__list_click_action": "Automatically switch to current list when double-clicking a song in the list (Only valid for \"Playlists\" and \"Charts\" page)",
+  "setting__list_show_cover": "Show song covers in lists",
   "setting__list_cover_size": "List Cover Size",
   "setting__list_cover_size_max": "Maximum supported size: 100px",
   "setting__list_cover_size_min": "Minimum supported size: 20px",

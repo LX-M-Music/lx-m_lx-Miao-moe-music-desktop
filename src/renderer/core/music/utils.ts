@@ -2,7 +2,7 @@ import { apiSource, qualityList } from '@renderer/store'
 import { isAccountFirst } from '@common/sourceRoutes'
 import { assertApiSupport } from '@renderer/store/utils'
 import musicSdk from '@renderer/utils/musicSdk'
-import { getMusicCoverUrl } from '@renderer/utils/musicCover'
+import { directCover, getMusicCoverUrl } from '@renderer/utils/musicCover'
 import {
   // getOtherSource as getOtherSourceFromStore,
   // saveOtherSource as saveOtherSourceFromStore,
@@ -428,7 +428,8 @@ export const getOnlineOtherSourcePicUrl = async({ musicInfos, onToggleSource, is
     throw new Error(window.i18n.t('toggle_source_failed'))
   }
 
-  if (musicInfo.meta.picUrl && !isRefresh) return { musicInfo, url: musicInfo.meta.picUrl, isFromCache: true }
+  const direct = !isRefresh && directCover(musicInfo)
+  if (direct) return { musicInfo, url: direct, isFromCache: true }
 
   let reqPromise
   try {

@@ -45,11 +45,11 @@
                 <span v-if="isCurrentItem(item, index)" class="playing-equalizer" :class="{ paused: !isPlay }" aria-hidden="true"><span /><span /><span /></span>
                 <span v-else>{{ index + 1 }}</span>
               </div>
-              <div :class="$style.itemImg">
-                <svg v-if="imgErrorSet.has(item.key)" version="1.1" xmlns="http://www.w3.org/2000/svg" xlink="http://www.w3.org/1999/xlink" width="60%" height="60%" viewBox="0 0 24 24" space="preserve">
+              <div v-if="appSetting['list.isShowCover']" :class="$style.itemImg" data-music-cell="cover">
+                <svg version="1.1" xmlns="http://www.w3.org/2000/svg" xlink="http://www.w3.org/1999/xlink" width="60%" height="60%" viewBox="0 0 24 24" space="preserve">
                   <use xlink:href="#icon-music" />
                 </svg>
-                <common-cover-image v-else :music-info="getMusicInfo(item)" :size="rowHeight" :alt="getMusicName(item)" @error="handleImgError(item.key)" />
+                <common-cover-image :music-info="getMusicInfo(item)" :size="rowHeight" :alt="getMusicName(item)" />
               </div>
               <div :class="$style.itemInfo">
                 <div :class="$style.itemName">{{ getMusicName(item) }}</div>
@@ -87,6 +87,7 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from '@common/utils/vueTools'
 import { windowFontSize } from '@renderer/store'
+import { appSetting } from '@renderer/store/setting'
 import { isPlay, playQueueList, playQueueRevision, playMusicInfo, playInfo } from '@renderer/store/player/state'
 import { removePlayQueue, movePlayQueue, clearPlayQueue, updatePlayIndex, setPlayMusicInfo } from '@renderer/store/player/action'
 import { playQueueById, stop } from '@renderer/core/player'
@@ -197,12 +198,6 @@ const getMusicInfo = (item) => {
 const getMusicName = (item) => getMusicInfo(item).name
 const getMusicSinger = (item) => getMusicInfo(item).singer
 const isCurrentItem = (item, index) => playInfo.playerPlayIndex === index && playMusicInfo.musicInfo?.id == item.musicInfo.id
-
-const imgErrorSet = reactive(new Set())
-
-const handleImgError = (key) => {
-  imgErrorSet.add(key)
-}
 
 const currentQueueIndex = () => {
   const id = playMusicInfo.musicInfo?.id

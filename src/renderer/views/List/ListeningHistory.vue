@@ -22,9 +22,9 @@
             @click="handleRowClick($event, row.index)" @dblclick="handleRowDoubleClick($event, row.index)" @contextmenu="handleRowContextMenu($event, row.item)"
           >
             <div class="list-item-cell no-select" :class="$style.num" style="flex: 0 0 var(--music-column-index);" data-music-cell="index"><div class="num">{{ page * 50 + row.index + 1 }}</div></div>
-            <div class="list-item-cell no-select" :class="$style.cover" style="flex: 0 0 var(--music-column-cover); padding: 0 6px;" data-music-cell="cover">
-              <common-cover-image v-if="!coverErrorSet.has(getCoverKey(row.item.song))" :music-info="row.item.song" :size="appSetting['list.coverSize']" alt="" @error="handleCoverError(row.item.song)" />
-              <svg v-else version="1.1" xmlns="http://www.w3.org/2000/svg" xlink="http://www.w3.org/1999/xlink" width="60%" height="60%" viewBox="0 0 24 24" space="preserve"><use xlink:href="#icon-music" /></svg>
+            <div v-if="appSetting['list.isShowCover']" class="list-item-cell no-select" :class="$style.cover" style="flex: 0 0 var(--music-column-cover); padding: 0 6px;" data-music-cell="cover">
+              <common-cover-image :music-info="row.item.song" :size="appSetting['list.coverSize']" alt="" />
+              <svg version="1.1" xmlns="http://www.w3.org/2000/svg" xlink="http://www.w3.org/1999/xlink" width="60%" height="60%" viewBox="0 0 24 24" space="preserve"><use xlink:href="#icon-music" /></svg>
             </div>
             <div class="list-item-cell name" style="flex: 0 0 var(--music-column-name);" data-music-cell="name">
               <span class="select name" :aria-label="row.item.song.name">{{ row.item.song.name }}</span>
@@ -68,11 +68,10 @@
 </template>
 
 <script setup>
-import { computed, markRawList, onBeforeUnmount, onMounted, reactive, ref, watch } from '@common/utils/vueTools'
+import { computed, markRawList, onBeforeUnmount, onMounted, ref, watch } from '@common/utils/vueTools'
 import { clipboardWriteText } from '@common/utils/electron'
 import { formatError } from '@common/utils/errorMessage'
 import { libraryCall, listeningHistoryVersion } from '@renderer/utils/library'
-import { getCoverKey } from '@renderer/utils/musicCover'
 import { appSetting } from '@renderer/store/setting'
 import { assertApiSupport } from '@renderer/store/utils'
 import { addTempPlayList } from '@renderer/store/player/action'
@@ -99,8 +98,6 @@ const list = computed(() => entries.value.map(entry => entry.song))
 const isShowSource = computed(() => appSetting['list.isShowSource'])
 const columnLayout = useMusicListColumns('music')
 const { canOpenEntity, getSingerNames, openEntityDetail } = useEntityDetailNavigation()
-const coverErrorSet = reactive(new Set())
-const handleCoverError = song => { coverErrorSet.add(getCoverKey(song)) }
 const listRef = ref()
 const listContent = ref()
 const rightClickEntryId = ref(null)

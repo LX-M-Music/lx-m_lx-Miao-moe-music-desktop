@@ -9,9 +9,12 @@ export const getCoverThumbnail = (source: string, pixels = 96): string => {
     // Kuwo's legacy CDN returns HTTP links and its HTTPS endpoint can fail TLS.
     // The matching image host serves the same artwork over HTTPS; the caller
     // keeps the original URL as a fallback if that host is unavailable.
-    if (/^img\d+\.kwcdn\.kuwo\.cn$/.test(url.hostname) && url.pathname.startsWith('/star/')) {
+    if (/^img\d+\.(?:kwcdn\.)?kuwo\.cn$/.test(url.hostname) && /^\/(?:star|pic_music)\//.test(url.pathname)) {
       url.hostname = url.hostname.replace('.kwcdn.kuwo.cn', '.kuwo.cn')
       url.protocol = 'https:'
+      if (requested >= 500 && /^\/(?:star\/albumcover|pic_music)\/120\//.test(url.pathname)) {
+        url.pathname = url.pathname.replace('/120/', '/500/')
+      }
       return url.href
     }
     if (/^p\d+\.music\.126\.net$/.test(url.hostname)) {

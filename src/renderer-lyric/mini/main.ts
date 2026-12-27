@@ -15,7 +15,12 @@ void getSetting().then(config => {
   Object.assign(setting, config)
   const updatePerformance = () => { document.documentElement.dataset.lowPowerMode = String(setting['ui.lowPowerMode']) }
   updatePerformance()
-  const changeLanguage = () => { window.i18n.setLanguage(setting['common.langId']); window.setLang(setting['common.langId']) }
+  const changeLanguage = () => {
+    const id = setting['common.langId']
+    if (id == null) return
+    window.i18n.setLanguage(id)
+    window.setLang(id)
+  }
   changeLanguage()
   listen<Partial<LX.MiniPlayer.Config>>(ipc.on_config_change, ({ params }) => {
     Object.assign(setting, params)

@@ -1,7 +1,9 @@
 // import defaultSetting from '@common/defaultSetting'
 import createWorkers from '@renderer/worker'
 
-window.lx = {
+// The main process also declares global.lx, but its database worker is not a renderer worker.
+const rendererWindow: Window = window
+rendererWindow.lx = {
   // appSetting: defaultSetting,
   isEditingHotKey: false,
   isPlayedStop: false,

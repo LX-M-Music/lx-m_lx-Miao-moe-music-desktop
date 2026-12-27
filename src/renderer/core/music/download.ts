@@ -34,9 +34,6 @@ export const getPicUrl = async({ musicInfo, isRefresh, listId, onToggleSource = 
       const pic = await window.lx.worker.main.getMusicFilePic(path)
       if (pic) return pic
     }
-
-    const onlineMusicInfo = musicInfo.metadata.musicInfo
-    if (onlineMusicInfo.meta.picUrl) return onlineMusicInfo.meta.picUrl
   }
 
   return getOnlinePicUrl({ musicInfo: musicInfo.metadata.musicInfo, isRefresh, onToggleSource }).then((url) => {

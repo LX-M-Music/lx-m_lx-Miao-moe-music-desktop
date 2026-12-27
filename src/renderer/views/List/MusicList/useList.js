@@ -51,7 +51,7 @@ export default ({ listRef, list }) => {
   let lastSelectIndex = -1
   const listItemHeight = computed(() => {
     const fontHeight = Math.ceil(windowFontSize.value * 2.3)
-    return Math.max(fontHeight, appSetting['list.coverSize'] + 8)
+    return appSetting['list.isShowCover'] ? Math.max(fontHeight, appSetting['list.coverSize'] + 8) : fontHeight
   })
 
   const removeAllSelect = () => {

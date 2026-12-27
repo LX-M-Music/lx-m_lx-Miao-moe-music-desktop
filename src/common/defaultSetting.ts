@@ -149,6 +149,7 @@ const defaultSetting: LX.AppSetting = {
   'list.isSaveScrollLocation': true,
   'list.addMusicLocationType': 'top',
   'list.actionButtonsVisible': false,
+  'list.isShowCover': true,
   'list.coverSize': 28,
   'list.columnWidths': '{}',
   'list.loadingMode': 'progressive',

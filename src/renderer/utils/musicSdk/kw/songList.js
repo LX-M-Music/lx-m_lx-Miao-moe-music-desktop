@@ -434,7 +434,7 @@ export default {
         songmid: item.id,
         source: 'kw',
         interval: formatPlayTime(parseInt(item.duration)),
-        img: null,
+        img: item.musicPic || item.albumpic || item.albumPic || null,
         lrc: null,
         otherSource: null,
         types,

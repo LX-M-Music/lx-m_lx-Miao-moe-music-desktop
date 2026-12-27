@@ -30,9 +30,9 @@
               <div v-else class="num">{{ getSourceIndex(item) + 1 }}</div>
             </transition>
           </div>
-          <div class="list-item-cell no-select" :class="$style.cover" style="flex: 0 0 var(--music-column-cover); padding: 0 6px;" data-music-cell="cover">
-            <common-cover-image v-if="!coverErrorSet.has(getCoverKey(item))" :music-info="item" :size="appSetting['list.coverSize']" alt="" @error="handleCoverError(item)" />
-            <svg v-else version="1.1" xmlns="http://www.w3.org/2000/svg" xlink="http://www.w3.org/1999/xlink" width="60%" height="60%" viewBox="0 0 24 24" space="preserve">
+          <div v-if="appSetting['list.isShowCover']" class="list-item-cell no-select" :class="$style.cover" style="flex: 0 0 var(--music-column-cover); padding: 0 6px;" data-music-cell="cover">
+            <common-cover-image :music-info="item" :size="appSetting['list.coverSize']" alt="" />
+            <svg version="1.1" xmlns="http://www.w3.org/2000/svg" xlink="http://www.w3.org/1999/xlink" width="60%" height="60%" viewBox="0 0 24 24" space="preserve">
               <use xlink:href="#icon-music" />
             </svg>
           </div>
@@ -84,9 +84,9 @@
               <div v-else class="num">{{ getSourceIndex(item) + 1 }}</div>
             </transition>
           </div>
-          <div class="list-item-cell no-select" :class="$style.cover" style="flex: 0 0 var(--music-column-cover); padding: 0 6px;" data-music-cell="cover">
-            <common-cover-image v-if="!coverErrorSet.has(getCoverKey(item))" :music-info="item" :size="appSetting['list.coverSize']" alt="" @error="handleCoverError(item)" />
-            <svg v-else version="1.1" xmlns="http://www.w3.org/2000/svg" xlink="http://www.w3.org/1999/xlink" width="60%" height="60%" viewBox="0 0 24 24" space="preserve">
+          <div v-if="appSetting['list.isShowCover']" class="list-item-cell no-select" :class="$style.cover" style="flex: 0 0 var(--music-column-cover); padding: 0 6px;" data-music-cell="cover">
+            <common-cover-image :music-info="item" :size="appSetting['list.coverSize']" alt="" />
+            <svg version="1.1" xmlns="http://www.w3.org/2000/svg" xlink="http://www.w3.org/1999/xlink" width="60%" height="60%" viewBox="0 0 24 24" space="preserve">
               <use xlink:href="#icon-music" />
             </svg>
           </div>
@@ -145,10 +145,9 @@
 </template>
 
 <script>
-import { computed, reactive, ref, watch, nextTick } from '@common/utils/vueTools'
+import { computed, ref, watch, nextTick } from '@common/utils/vueTools'
 import { clipboardWriteText } from '@common/utils/electron'
 import { assertApiSupport } from '@renderer/store/utils'
-import { getCoverKey } from '@renderer/utils/musicCover'
 import SearchBar from './components/SearchBar.vue'
 import MusicToggleModal from './components/MusicToggleModal.vue'
 import useListInfo from './useListInfo'
@@ -242,11 +241,6 @@ export default {
     const onLoadedList = async() => {
       // console.log('restoreScroll', scrollIndex, isAnimation)
       return restoreScroll(scrollIndex, isAnimation)
-    }
-
-    const coverErrorSet = reactive(new Set())
-    const handleCoverError = (item) => {
-      coverErrorSet.add(getCoverKey(item))
     }
 
     const {
@@ -478,12 +472,9 @@ export default {
       selectedToggleSource,
       toggleSource,
 
-      handleCoverError,
       isLoading,
       loadError,
       retryList,
-      getCoverKey,
-      coverErrorSet,
       canOpenEntity,
       getSingerNames,
       openEntityDetail,

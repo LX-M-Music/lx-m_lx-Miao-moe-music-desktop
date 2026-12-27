@@ -2,13 +2,13 @@ import { httpFetch } from '../../request'
 import { getCookie, getCookieValue } from '../../cookieManager'
 
 export default {
-  getPic({ songmid }, tryNum = 0) {
-    if (tryNum > 2) return Promise.reject(new Error('try max num'))
+  async getPic({ songmid }) {
     // 网页端歌曲信息接口（需 kw_token Cookie 作为 csrf）
     const cookie = getCookie('kw')
     const csrf = getCookieValue(cookie, 'kw_token')
     if (csrf) {
-      const requestObj = httpFetch(`http://www.kuwo.cn/api/www/music/musicInfo?mid=${songmid}`, {
+      const requestObj = httpFetch(`https://www.kuwo.cn/api/www/music/musicInfo?mid=${songmid}`, {
+        timeout: 3500,
         headers: {
           Referer: 'http://www.kuwo.cn/',
           'User-Agent': 'Mozilla/5.0',
@@ -16,14 +16,11 @@ export default {
           csrf,
         },
       })
-      return requestObj.promise.then(({ body }) => {
-        if (body.code !== 200 || !body.data?.pic) return Promise.reject(new Error('图片获取失败'))
-        return body.data.pic
-      }).catch(() => this.getPic({ songmid }, ++tryNum))
+      const response = await requestObj.promise.catch(() => null)
+      if (response?.body?.code === 200 && response.body.data?.pic) return response.body.data.pic
     }
     // 旧接口（部分歌曲仍有效）
-    const requestObj = httpFetch(`http://artistpicserver.kuwo.cn/pic.web?corp=kuwo&type=rid_pic&pictype=500&size=500&rid=${songmid}`)
-    requestObj.promise = requestObj.promise.then(({ body }) => /^http/.test(body) ? body : null)
-    return requestObj.promise
+    const { body } = await httpFetch(`https://artistpicserver.kuwo.cn/pic.web?corp=kuwo&type=rid_pic&pictype=500&size=500&rid=${songmid}`).promise
+    return /^https?:\/\//.test(body) ? body.trim() : null
   },
 }
