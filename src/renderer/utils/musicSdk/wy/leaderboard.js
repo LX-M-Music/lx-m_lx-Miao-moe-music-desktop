@@ -1,6 +1,7 @@
 import { weapi } from './utils/crypto'
 import { httpFetch } from '../../request'
 import musicDetailApi from './musicDetail'
+import { getCookie } from '../../cookieManager'
 
 const topList = [{ id: 'wy__19723756', name: '飙升榜', bangid: '19723756' },
   { id: 'wy__3779629', name: '新歌榜', bangid: '3779629' },
@@ -118,6 +119,11 @@ export default {
   getData(id) {
     const requestBoardsDetailObj = httpFetch('https://music.163.com/weapi/v3/playlist/detail', {
       method: 'post',
+      headers: {
+        Cookie: getCookie('wy') || '',
+        Referer: 'https://music.163.com/',
+        Origin: 'https://music.163.com',
+      },
       form: weapi({
         id,
         n: 100000,

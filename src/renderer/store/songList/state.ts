@@ -8,6 +8,7 @@ export interface SortInfo {
 
 export const sources: LX.OnlineSource[] = markRaw([])
 export const sortList = markRaw<Partial<Record<LX.OnlineSource, SortInfo[]>>>({})
+export const songListRefreshTick = ref(0)
 
 for (const source of music.sources) {
   const songList = music[source.id as LX.OnlineSource]?.songList

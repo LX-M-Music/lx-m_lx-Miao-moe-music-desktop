@@ -1486,5 +1486,10 @@
   "setting__cookie_status_error": "檢查失敗（網路原因），可點「測試」重試",
   "home2__state_checking": "檢查中…",
   "home2__state_expired": "登入已過期",
-  "home2__state_error": "檢查失敗"
+  "home2__state_error": "檢查失敗",
+  "setting__download_size_verify": "下載前檔案大小校驗",
+  "setting__download_size_verify_desc": "開啟後，下載前會對比音訊實際大小與曲目資訊中該音質的預期大小，誤差超過 2% 時取消本次下載（預設關閉；曲目無大小資訊或無法探測大小時自動跳過校驗）。",
+  "download__size_verify_mismatch": "檔案大小校驗失敗：預期 {expected}，實際 {actual}，誤差 {diff}%（超過 2%）",
+  "download__failure_size": "檔案大小校驗不一致（超過 2%）",
+  "setting__source_account_cookie_only_hint": "登入 Cookie 僅用於同步個人歌單與取得推薦歌單，播放與下載始終使用上方設定的自訂音源，互不干擾。"
 }

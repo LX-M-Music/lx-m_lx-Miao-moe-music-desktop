@@ -4,17 +4,17 @@ import { activeApi, activeIds, selectedApi } from '../src/common/sourceRoutes.ts
 import { playlistCards } from '../src/renderer/utils/musicSdk/mg/playlistCards.js'
 import { playlistDescription } from '../src/renderer/utils/playlistDescription.ts'
 
-test('independent source selection, legacy inheritance and account priority', () => {
+test('independent source selection, legacy inheritance and cookie-only login', () => {
   const settings = { 'common.apiSource': 'user_api_default', 'common.apiSource.tx': 'user_api_extra', 'common.apiSource.kg': 'temp' }
   assert.deepEqual(activeIds(settings), ['user_api_default', 'user_api_extra'])
   assert.equal(activeApi(settings, 'wy'), 'user_api_default')
   assert.equal(activeApi(settings, 'kg'), 'temp')
+  // Legacy accountFirst settings no longer disable custom sources or playback:
+  // platform login cookies only serve playlists/recommendations.
   settings['common.accountFirst.tx'] = true
-  assert.equal(activeApi(settings, 'tx'), 'temp')
-  assert.equal(selectedApi(settings, 'tx'), 'user_api_extra')
-  assert.deepEqual(activeIds(settings), ['user_api_default'])
-  settings['common.accountFirst.tx'] = false
   assert.equal(activeApi(settings, 'tx'), 'user_api_extra')
+  assert.equal(selectedApi(settings, 'tx'), 'user_api_extra')
+  assert.deepEqual(activeIds(settings), ['user_api_default', 'user_api_extra'])
   assert.equal(activeApi(settings, 'unknown'), 'temp')
 })
 

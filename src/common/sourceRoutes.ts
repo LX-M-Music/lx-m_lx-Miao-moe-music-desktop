@@ -13,10 +13,10 @@ export const selectedApi = (setting: LX.AppSetting, source: Platform) => {
 }
 
 export const activeApi = (setting: LX.AppSetting, source: string) =>
-  isPlatform(source) && !isAccountFirst(setting, source) ? selectedApi(setting, source) : 'temp'
+  isPlatform(source) ? selectedApi(setting, source) : 'temp'
 
 export const activeIds = (setting: LX.AppSetting) =>
-  [...new Set(platforms.map(source => activeApi(setting, source)).filter(id => id !== 'temp'))]
+  [...new Set(platforms.map(source => selectedApi(setting, source)).filter(id => id !== 'temp'))]
 
 export const routeKey = (setting: LX.AppSetting) => JSON.stringify(platforms.map(source =>
-  isAccountFirst(setting, source) ? 'account' : selectedApi(setting, source)))
+  selectedApi(setting, source)))

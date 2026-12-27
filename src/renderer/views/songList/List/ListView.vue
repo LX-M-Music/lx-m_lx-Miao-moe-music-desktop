@@ -4,7 +4,7 @@
 
 <script setup lang="ts">
 import { watch, ref, nextTick } from '@common/utils/vueTools'
-import { listInfo } from '@renderer/store/songList/state'
+import { listInfo, songListRefreshTick } from '@renderer/store/songList/state'
 import { getAndSetList } from '@renderer/store/songList/action'
 import { useRouter, useRoute, onBeforeRouteLeave } from '@common/utils/vueRouter'
 import SongList from './components/SongList.vue'
@@ -55,7 +55,7 @@ const handleRetry = () => {
   void getListData(props.source, props.tagId, props.sortId ?? '', props.page).catch(() => {})
 }
 
-watch(() => [props.source, props.tagId, props.sortId, props.page], ([source, tagId, sortId, page]) => {
+watch(() => [props.source, props.tagId, props.sortId, props.page, songListRefreshTick.value], ([source, tagId, sortId, page]) => {
   // const source = (await getLeaderboardSetting()).source as LX.OnlineSource
   // console.log(source, tagId, sortId)
   if (!source || !sortId) return

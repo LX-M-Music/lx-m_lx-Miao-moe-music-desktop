@@ -180,6 +180,7 @@ const defaultSetting: LX.AppSetting = {
   'download.isUseOtherSource': false,
   'download.loadBalance': false,
   'download.loadBalanceSources': [],
+  'download.sizeVerifyEnabled': false,
 
   'search.isShowHotSearch': false,
   'search.isShowHistorySearch': false,

@@ -6,11 +6,17 @@ import { providerError, retryProviderRequest } from '../requestErrors'
 
 // 详情接口的档位字段：jm=超清母带、db=杜比全景声、je=沉浸环绕声、hr=Hi-Res。
 // jm/db/je 只有这个接口提供；hr 也用于给 hires 档位补尺寸。
+// sq = FLAC, h = 320k, m = 192k, l = 128k; jm/db/je = 超清母带/杜比全景声/沉浸环绕声, hr = Hi-Res.
 const DETAILED_QUALITY_FIELDS = [
+  ['sq', 'flac'],
+  ['h', '320k'],
+  ['m', '192k'],
+  ['l', '128k'],
+  ['hr', 'hires'],
+  ['hr', 'flac24bit'],
   ['jm', 'master'],
   ['db', 'atmos'],
   ['je', 'atmos_plus'],
-  ['hr', 'hires'],
 ]
 
 const getSongId = musicInfo => musicInfo.meta?.songId ?? musicInfo.songmid ?? String(musicInfo.id ?? '').replace(/^wy_/, '')
@@ -27,12 +33,15 @@ export const fetchAndApplyDetailedQuality = async(musicInfo, retryNum = 0) => {
   if (!songId) return musicInfo
 
   try {
-    const requestObj = httpFetch(`https://music.163.com/api/song/music/detail/get?songId=${songId}`, {
-      method: 'get',
+    // This endpoint expects form-encoded `songId` (query or JSON returns code 400 参数错误).
+    const requestObj = httpFetch('https://music.163.com/api/song/music/detail/get', {
+      method: 'post',
       headers: {
-        'User-Agent': 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/60.0.3112.90 Safari/537.36',
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
         origin: 'https://music.163.com',
+        Referer: 'https://music.163.com/',
       },
+      form: { songId: String(songId) },
     })
     const { body, statusCode } = await requestObj.promise
     if (statusCode !== 200 || body?.code !== 200) throw new Error('Failed to get song quality information')
@@ -42,10 +51,12 @@ export const fetchAndApplyDetailedQuality = async(musicInfo, retryNum = 0) => {
     const _qualitys = { ...(musicInfo.meta._qualitys ?? {}) }
     for (const [field, type] of DETAILED_QUALITY_FIELDS) {
       const detail = data[field]
-      if (!detail?.size || _qualitys[type]) continue
-      const size = sizeFormate(detail.size)
-      qualitys.push({ type, size })
-      _qualitys[type] = { size }
+      if (!(Number(detail?.size) > 0)) continue
+      const size = sizeFormate(Number(detail.size))
+      const idx = qualitys.findIndex(item => item.type === type)
+      if (idx >= 0) qualitys[idx] = { ...qualitys[idx], size }
+      else qualitys.push({ type, size })
+      _qualitys[type] = { ..._qualitys[type], size }
     }
 
     return {

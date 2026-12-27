@@ -56,8 +56,9 @@ export const filterMusicInfoList = (rawList) => {
             size,
           }
           break
+        case 'ZQ24':
         case 'ZQ':
-          size = sizeFormate(type.size ?? type.androidSize)
+          size = sizeFormate(Number(type.size) || Number(type.androidSize) || Number(type.asize) || Number(type.isize))
           types.push({ type: 'flac24bit', size })
           _types.flac24bit = {
             size,
@@ -125,8 +126,9 @@ export const filterMusicInfoListV5 = (rawList) => {
             size,
           }
           break
+        case 'ZQ24':
         case 'ZQ':
-          size = sizeFormate(type.size ?? type.androidSize)
+          size = sizeFormate(Number(type.size) || Number(type.androidSize) || Number(type.asize) || Number(type.isize))
           types.push({ type: 'flac24bit', size })
           _types.flac24bit = {
             size,

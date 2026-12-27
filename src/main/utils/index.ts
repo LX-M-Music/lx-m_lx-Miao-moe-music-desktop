@@ -35,7 +35,11 @@ export const parseEnvParams = (argv = process.argv): { cmdParams: LX.CmdParams, 
 }
 
 const primitiveType = ['string', 'boolean', 'number']
-const checkPrimitiveType = (val: any): boolean => val === null || primitiveType.includes(typeof val)
+const checkPrimitiveType = (val: any): boolean => val === null || primitiveType.includes(typeof val) || Array.isArray(val)
+const isSameSettingValue = (target: any, origin: any): boolean => {
+  if (target === origin) return true
+  return Array.isArray(target) && Array.isArray(origin) && target.length === origin.length && target.every((item, index) => item === origin[index])
+}
 // const handleMergeSetting = (defaultSetting: LX.AppSetting, currentSetting: Partial<LX.AppSetting>) => {
 //   const updatedSettingKeys: Array<keyof LX.AppSetting> = []
 //   for (const key of Object.keys(defaultSetting) as Array<keyof LX.AppSetting>) {
@@ -75,7 +79,7 @@ export const mergeSetting = (originSetting: LX.AppSetting, targetSetting?: Parti
         const targetValue: any = targetSetting[key]
         const isPrimitive = checkPrimitiveType(targetValue)
         // if (checkPrimitiveType(value)) {
-        if (!isPrimitive || targetValue == originSettingCopy[key] || originSettingCopy[key] === undefined) continue
+        if (!isPrimitive || isSameSettingValue(targetValue, originSettingCopy[key]) || originSettingCopy[key] === undefined) continue
         updatedSettingKeys.push(key)
         updatedSetting[key] = targetValue
         // @ts-expect-error
@@ -89,7 +93,7 @@ export const mergeSetting = (originSetting: LX.AppSetting, targetSetting?: Parti
         const targetValue: any = targetSetting[key]
         const isPrimitive = checkPrimitiveType(targetValue)
         // if (checkPrimitiveType(value)) {
-        if (!isPrimitive || targetValue == originSettingCopy[key]) continue
+        if (!isPrimitive || isSameSettingValue(targetValue, originSettingCopy[key])) continue
         updatedSettingKeys.push(key)
         updatedSetting[key] = targetValue
         // @ts-expect-error

@@ -1,5 +1,7 @@
 import { apiSource, qualityList } from '@renderer/store'
-import { isAccountFirst } from '@common/sourceRoutes'
+import { providerStatus, loadBalanceProviderStatus } from '@renderer/core/apiSource'
+import { activeApi } from '@common/sourceRoutes'
+import { createUserApiSourceApis } from '@renderer/core/userApiApis'
 import { assertApiSupport } from '@renderer/store/utils'
 import musicSdk from '@renderer/utils/musicSdk'
 import { directCover, getMusicCoverUrl } from '@renderer/utils/musicCover'
@@ -8,6 +10,7 @@ import {
   // saveOtherSource as saveOtherSourceFromStore,
   getMusicUrl as getStoreMusicUrl,
   getPlayerLyric as getStoreLyric,
+  sendUserApiRequest,
 } from '@renderer/utils/ipc'
 import { appSetting } from '@renderer/store/setting'
 import { langS2T, toNewMusicInfo, toOldMusicInfo } from '@renderer/utils'
@@ -189,6 +192,36 @@ type TryQualityType = typeof TRY_QUALITYS_LIST[number]
  * 构建从指定音质开始逐级降级的尝试列表
  * 例如设置为 flac24bit 时返回 [flac24bit, flac, 320k, 128k]（按音源/歌曲支持度过滤）
  */
+// 当前激活自定义源失败后，继续尝试其他已加载、声明支持该平台的自定义源
+// （例如 QQ 平台默认用了普通源，但用户另外导入了支持 tx 的 QQ流式解密源）。
+const requestOtherCustomSourceMusicUrl = async(musicInfo: LX.Music.MusicInfoOnline, quality: LX.Quality) => {
+  const activeId = activeApi(appSetting, musicInfo.source)
+  const seen = new Set<string>()
+  const candidates = [...providerStatus.values(), ...loadBalanceProviderStatus.values()]
+  for (const status of candidates) {
+    if (!status.status || !status.apiInfo || seen.has(status.apiInfo.id)) continue
+    seen.add(status.apiInfo.id)
+    if (status.apiInfo.id === activeId) continue
+    const sourceInfo = status.apiInfo.sources?.[musicInfo.source as LX.Source]
+    if (!sourceInfo || sourceInfo.type !== 'music' || !sourceInfo.actions?.includes('musicUrl') || !Array.isArray(sourceInfo.qualitys)) continue
+    const { apis } = createUserApiSourceApis(status.apiInfo, sendUserApiRequest, status.apiInfo.id)
+    const getMusicUrl = apis[musicInfo.source]?.getMusicUrl
+    if (typeof getMusicUrl !== 'function') continue
+    const declared = getDeclaredTryQualityList(quality, sourceInfo.qualitys)
+    for (const tier of declared) {
+      throwIfRequestCancelled()
+      try {
+        const result = await awaitRequest(getMusicUrl(toOldMusicInfo(musicInfo), tier as LX.Quality))
+        if (result?.url) return result as { url: string, type: LX.Quality }
+      } catch (err) {
+        throwIfRequestCancelled()
+        console.log('[custom source fallback] failed:', status.apiInfo.name, tier, err)
+      }
+    }
+  }
+  throw new Error('all fallback custom sources failed')
+}
+
 export const getTryQualityList = (highQuality: LX.Quality, musicInfo: LX.Music.MusicInfoOnline): LX.Quality[] => {
   if (isMusicFreeSource(musicInfo.source)) {
     const index = MUSIC_FREE_QUALITIES.indexOf(highQuality as typeof MUSIC_FREE_QUALITIES[number])
@@ -281,8 +314,6 @@ export const getOnlineOtherSourceMusicUrl = async({ musicInfos, quality, onToggl
   let lastErr: any = null
   // eslint-disable-next-line no-cond-assign
   while (musicInfo = (musicInfos.shift()!)) {
-    if (origin && isAccountFirst(appSetting, origin.source)) throw new Error(window.i18n.t('setting__source_account_note'))
-    if (isAccountFirst(appSetting, musicInfo.source)) continue
     if (retryedSource.includes(musicInfo.source)) continue
     retryedSource.push(musicInfo.source)
     if (!assertApiSupport(musicInfo.source)) continue
@@ -337,7 +368,6 @@ export const handleGetOnlineMusicUrl = async({ musicInfo, quality, onToggleSourc
   quality: LX.Quality
   isFromCache: boolean
 }> => {
-  if (isAccountFirst(appSetting, musicInfo.source)) throw new Error(window.i18n.t('setting__source_account_note'))
   if (!isMusicFreeSource(musicInfo.source) && !await window.lx.apiInitPromise[0]) throw new Error('source init failed')
 
   // 从目标音质开始逐级降级尝试，全部失败后才进入换源流程
@@ -365,7 +395,18 @@ export const handleGetOnlineMusicUrl = async({ musicInfo, quality, onToggleSourc
     }
   }
 
-  if (isAccountFirst(appSetting, musicInfo.source)) throw new Error(window.i18n.t('setting__source_account_note'))
+  // 当前平台激活的自定义源全部失败后，先尝试其他已加载且声明支持该平台的自定义源
+  // （例如 QQ 上配置了普通源，但同时导入了支持 tx 的 QQ流式解密源），再退到其他平台。
+  if (!isMusicFreeSource(musicInfo.source)) {
+    try {
+      const fallback = await requestOtherCustomSourceMusicUrl(musicInfo, quality ?? appSetting['player.playQuality'])
+      return { musicInfo, url: fallback.url, quality: fallback.type ?? quality ?? appSetting['player.playQuality'], isFromCache: false }
+    } catch (err) {
+      throwIfRequestCancelled()
+      if (err instanceof Error && err.message !== 'all fallback custom sources failed') lastErr = err
+    }
+  }
+
   if (!allowToggleSource) throw lastErr
   onToggleSource()
   // eslint-disable-next-line @typescript-eslint/promise-function-async

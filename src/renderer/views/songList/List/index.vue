@@ -38,6 +38,7 @@ interface Query {
   tagId?: string
   sortId?: string
   page?: string
+  refresh?: string
 }
 
 const verifyQueryParams = async function(this: any, to: { query: Query, path: string }, from: any, next: (route?: { path: string, query: Query }) => void) {

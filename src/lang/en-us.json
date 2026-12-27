@@ -1504,5 +1504,10 @@
   "setting__cookie_status_error": "Check failed (network). Click \"Test\" to retry.",
   "home2__state_checking": "Checking…",
   "home2__state_expired": "Expired",
-  "home2__state_error": "Check failed"
+  "home2__state_error": "Check failed",
+  "setting__download_size_verify": "Verify file size before download",
+  "setting__download_size_verify_desc": "When enabled, compares the audio response size with the expected size of the selected quality and fails the download if the difference exceeds 2%. Off by default; skipped when no expected or remote size is available.",
+  "download__size_verify_mismatch": "Size verification failed: expected {expected}, got {actual} ({diff}% difference, over 2%)",
+  "download__failure_size": "File size mismatch (over 2%)",
+  "setting__source_account_cookie_only_hint": "Login cookies are only used for account playlist sync and recommendations. Playback and downloads always use the custom source configured in Basic Settings."
 }

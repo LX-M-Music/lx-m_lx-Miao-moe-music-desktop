@@ -698,6 +698,11 @@ declare global {
       'download.loadBalanceSources': string[]
 
       /**
+       * 下载前校验文件大小是否与元数据预期一致（允许 ±2% 误差，可选开启）
+       */
+      'download.sizeVerifyEnabled': boolean
+
+      /**
        * 主题id
        */
       'theme.id': string

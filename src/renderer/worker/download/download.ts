@@ -51,6 +51,20 @@ const reportError = (task: Task, error: any) => {
 const retry = async(task: Task, error: any) => {
   if (!current(task)) return
   const kind = classifyDownloadError(error)
+  // 大小校验不一致（可能取到了降级/低码率文件）：要求重新取链接（可命中换源），
+  // 而不是反复重试同一个 URL。
+  if (error.code === 'DOWNLOAD_SIZE_MISMATCH' || kind === 'size') {
+    if (++task.retries > 3) { reportError(task, error); return }
+    task.recovery = (async() => {
+      try {
+        await task.downloader?.stop()
+        if (!current(task)) return
+        send(task, { action: 'refreshUrl' })
+      } catch (err) { reportError(task, err) }
+    })()
+    await task.recovery
+    return
+  }
   if (++task.retries > 2 || ['permission', 'disk', 'conflict', 'limit'].includes(kind) || [400, 404, 429].includes(error.statusCode)) {
     reportError(task, error)
     return

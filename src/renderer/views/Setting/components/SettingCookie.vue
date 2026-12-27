@@ -28,9 +28,7 @@ dd
 dd(v-for="item in sources" :key="item.id" :data-setting-search="`setting__cookie_source_${item.id}`")
   h3(:id="`cookie_${item.id}`") {{ item.name }}
   div
-    .p.gap-top
-      base-checkbox(:id="`account_first_${item.id}`" :model-value="appSetting[`common.accountFirst.${item.id}`]" :label="$t('setting__source_account_first')" @update:model-value="updateSetting({ [`common.accountFirst.${item.id}`]: $event })")
-    p.p.gap-top(v-if="appSetting[`common.accountFirst.${item.id}`]" role="note") {{ $t('setting__source_account_note') }}
+    p.p.gap-top(v-if="appSetting[item.settingKey]" role="note") {{ $t('setting__source_account_cookie_only_hint') }}
     .p
       textarea(
         :class="$style.cookieInput"
@@ -170,6 +168,7 @@ export default {
       resetTest(id)
       saveCookie(item.settingKey, value)
       scheduleCheck(id)
+      void import('@renderer/store/platformLogin').then(m => { m.refreshAfterLogin(id) })
     }
 
     const handleClear = async(id) => {

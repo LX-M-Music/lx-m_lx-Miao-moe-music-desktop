@@ -1505,5 +1505,10 @@
   "setting__cookie_status_error": "检查失败（网络原因），可点「测试」重试",
   "home2__state_checking": "检查中…",
   "home2__state_expired": "登录已过期",
-  "home2__state_error": "检查失败"
+  "home2__state_error": "检查失败",
+  "setting__download_size_verify": "下载前文件大小校验",
+  "setting__download_size_verify_desc": "开启后，下载前会对比音频实际大小与曲目信息中该音质的预期大小，误差超过 2% 时取消本次下载并换源重试（默认关闭；曲目无大小信息或无法探测大小时自动跳过校验）。",
+  "download__size_verify_mismatch": "文件大小校验失败：预期 {expected}，实际 {actual}，误差 {diff}%（超过 2%）",
+  "download__failure_size": "文件大小校验不一致（超过 2%）",
+  "setting__source_account_cookie_only_hint": "登录 Cookie 仅用于同步个人歌单和获取推荐歌单，播放与下载始终使用上方设置的自定义音源，互不冲突。"
 }

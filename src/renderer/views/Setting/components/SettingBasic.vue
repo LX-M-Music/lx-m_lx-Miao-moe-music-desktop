@@ -114,7 +114,7 @@ import { computed, ref, watch, reactive, shallowReactive } from '@common/utils/v
 import { userApi, themeId, themeInfo } from '@renderer/store'
 import { langList, useI18n } from '@root/lang'
 import { saveTheme, showSelectDialog } from '@renderer/utils/ipc'
-import { isAccountFirst, platforms, selectedApi } from '@common/sourceRoutes'
+import { platforms, selectedApi } from '@common/sourceRoutes'
 import { providerStatus } from '@renderer/core/apiSource'
 import { SOURCE_NAME } from '@renderer/utils/cookieManager'
 import { useTimeout } from '@renderer/core/player/timeoutStop'
@@ -340,7 +340,7 @@ export default {
     const isShowQualityCheckModal = ref(false)
     const apiSources = computed(() => platforms.map(id => {
       const selected = selectedApi(appSetting, id)
-      const accountFirst = isAccountFirst(appSetting, id)
+      const accountFirst = false
       const provider = providerStatus.get(selected)
       let status = ''
       if (accountFirst) status = t('setting__source_account_first')

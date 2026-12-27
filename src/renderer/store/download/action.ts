@@ -17,7 +17,11 @@ import { qualityList } from '..'
 import { isMusicFreeSource } from '@common/musicFree'
 import { isQmcStreamUrl, qmcStreamExtensionOf } from '@common/qmc'
 import { isEphemeralMusicUrl } from '@renderer/core/music/utils'
-import { getDownloadLoadBalancePool, getDownloadLoadBalanceUrl } from '@renderer/core/downloadLoadBalance'
+import { getDownloadLoadBalancePool, getDownloadLoadBalanceResult } from '@renderer/core/downloadLoadBalance'
+import { getAudioFileSize } from '@renderer/utils/request'
+import { checkExpectedSize, findExpectedQualitySizeBytes } from '@common/utils/download/sizeVerify'
+import { formatDownloadFileName } from '@common/utils/download/fileName'
+import { sizeFormate } from '@common/utils/common'
 import { proxyCallback } from '@renderer/worker/utils'
 import { arrPush, arrUnshift, joinPath } from '@renderer/utils'
 import { DOWNLOAD_STATUS } from '@common/constants'
@@ -261,23 +265,54 @@ const handleError = (info: LX.Download.ListItem, error: any, kind?: DownloadFail
 }
 const getUrl = async(info: LX.Download.ListItem, run: DownloadRun, refresh = false) => {
   const musicInfo = info.metadata.musicInfo
+  const requestedQuality = info.metadata.quality
   const loadBalancePoolSize = musicInfo.meta.toggleMusicInfo ? 0 : getDownloadLoadBalancePool(musicInfo.source).length
+  let actualQuality: LX.Quality = requestedQuality
   const url = await withRequestDeadline(loadBalancePoolSize ? 30000 + loadBalancePoolSize * 10000 : 30000, async() => {
     const alternate = info.metadata.musicInfo.meta.toggleMusicInfo
     if (alternate) {
       try { return await getMusicUrl({ musicInfo: alternate, quality: info.metadata.quality, isRefresh: refresh, allowToggleSource: false }) } catch { throwIfRequestCancelled() }
     }
     if (loadBalancePoolSize) {
-      const balancedUrl = await getDownloadLoadBalanceUrl({ musicInfo, quality: info.metadata.quality }).catch(error => {
+      const balanced = await getDownloadLoadBalanceResult({ musicInfo, quality: info.metadata.quality }).catch(error => {
         throwIfRequestCancelled()
         console.warn('[download load balance] fallback to current source:', error instanceof Error ? error.message : error)
         return null
       })
-      if (balancedUrl) return balancedUrl
+      if (balanced?.url) {
+        if (balanced.quality && balanced.quality !== info.metadata.quality) {
+          actualQuality = balanced.quality
+          info.metadata.quality = balanced.quality
+          const baseName = formatDownloadFileName(appSetting['download.fileName'], musicInfo, balanced.quality, info.metadata.ext).replace(/\.[^.]+$/, '')
+          if (!info.metadata.fileAllocated || info.downloaded === 0) info.metadata.fileName = `${baseName}.${info.metadata.ext}`
+        }
+        return balanced.url
+      }
     }
     return getMusicUrl({ musicInfo: info.metadata.musicInfo, quality: info.metadata.quality, isRefresh: refresh, allowToggleSource: appSetting['download.isUseOtherSource'] })
   }, run.controller.signal)
   if (!url) throw Object.assign(new Error(window.i18n.t('download_status_error_url_failed')), { code: 'ERR_DOWNLOAD_URL' })
+
+  // 可选：下载前文件大小校验（默认关闭），与曲目元数据预期大小允许 ±2% 误差。
+  if (appSetting['download.sizeVerifyEnabled']) {
+    const expectedBytes = findExpectedQualitySizeBytes(musicInfo, actualQuality) ?? findExpectedQualitySizeBytes(musicInfo, requestedQuality)
+    if (expectedBytes != null) {
+      const probedBytes = await getAudioFileSize(url, run.controller.signal).catch(() => null)
+      throwIfRequestCancelled()
+      if (probedBytes) {
+        const check = checkExpectedSize(expectedBytes, probedBytes, 2)
+        if (check && !check.ok) {
+          throw Object.assign(new Error(
+            window.i18n.t('download__size_verify_mismatch', {
+              expected: sizeFormate(expectedBytes),
+              actual: sizeFormate(probedBytes),
+              diff: check.diffPercent,
+            }),
+          ), { code: 'DOWNLOAD_SIZE_MISMATCH' })
+        }
+      }
+    }
+  }
   return url
 }
 const completeTask = (info: LX.Download.ListItem, run: DownloadRun) => {
@@ -355,7 +390,12 @@ const handleStartTask = async(info: LX.Download.ListItem, run: DownloadRun) => {
           if (!isCurrentRun(info, run)) return
           setUrl(info, url)
           await window.lx.worker.download.updateUrl(info.id, url)
-        }).catch(error => { if (isCurrentRun(info, run)) handleError(info, error) })
+        }).catch(error => {
+          if (!isCurrentRun(info, run)) return
+          // 大小校验连续失败超过重试次数后任务返回 error；记录具体原因并停止任务
+          handleError(info, error, error?.code === 'DOWNLOAD_SIZE_MISMATCH' ? 'size' : undefined)
+          void stopRun(info)
+        })
         break
     }
   }), isEphemeralMusicUrl(info.metadata.url) ? undefined : getProxy(), Math.max(0, appSetting['download.rateLimit'] || 0) * 1024,

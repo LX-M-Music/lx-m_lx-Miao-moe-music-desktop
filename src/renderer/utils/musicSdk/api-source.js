@@ -32,10 +32,14 @@ for (const api of apiSourceInfo) {
 
 const apis = source => {
   const id = activeApi(appSetting, source)
-  if (id.startsWith('user_api_')) return userApi.apis[source]
+  if (id.startsWith('user_api_')) {
+    const api = userApi.apis[source]
+    if (api && (typeof api.getMusicUrl === 'function' || typeof api.getPic === 'function')) return api
+    throw new Error(`Custom source is not ready for ${source}`)
+  }
   const api = apiList[`${id}_api_${source}`]
   if (api) return api
-  throw new Error('Api is not found')
+  throw new Error('No custom source configured for ' + source)
 }
 
 export { apis, supportQuality }

@@ -162,8 +162,9 @@ export default {
                 size,
               }
               break
+            case 'ZQ':
             case 'ZQ24':
-              size = sizeFormate(type.asize ?? type.isize)
+              size = sizeFormate(Number(type.asize) || Number(type.isize) || Number(type.size) || Number(type.androidSize))
               types.push({ type: 'flac24bit', size })
               _types.flac24bit = {
                 size,

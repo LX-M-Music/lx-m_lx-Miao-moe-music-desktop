@@ -37,8 +37,8 @@ test('metadata tiers that the source did not declare are not offered', () => {
   assert.deepEqual(options.map(item => item.size), ['3 MB', '25 MB'])
 })
 
-test('empty or missing source declarations keep the old empty result', () => {
+test('empty source declaration falls back to song metadata tiers instead of blank dialog', () => {
   assert.deepEqual(getDownloadQualityOptions({}, []), [])
-  assert.deepEqual(getDownloadQualityOptions({ meta: { _qualitys: { flac: { size: '1 MB' } } } }, []), [])
+  assert.deepEqual(getDownloadQualityOptions({ meta: { _qualitys: { flac: { size: '1 MB' } } } }, []).map(q => q.type), ['flac'])
   assert.deepEqual(getUnconfirmedQualities([], []), [])
 })

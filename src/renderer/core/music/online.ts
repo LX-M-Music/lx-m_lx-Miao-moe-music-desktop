@@ -2,7 +2,6 @@ import { updateListMusics } from '@renderer/store/list/action'
 import { directCover } from '@renderer/utils/musicCover'
 import { allMusicList } from '@renderer/store/list/state'
 import { isMusicFreeSource } from '@common/musicFree'
-import { isAccountFirst } from '@common/sourceRoutes'
 import { appSetting } from '@renderer/store/setting'
 import { qualityList } from '@renderer/store'
 import { playMusicInfo } from '@renderer/store/player/state'
@@ -87,7 +86,6 @@ export const getMusicUrl = async({ musicInfo, quality, isRefresh, allowToggleSou
   allowToggleSource?: boolean
   onToggleSource?: (musicInfo?: LX.Music.MusicInfoOnline) => void
 }): Promise<string> => {
-  if (isAccountFirst(appSetting, musicInfo.source)) throw new Error(window.i18n.t('setting__source_account_note'))
   // if (!musicInfo._types[type]) {
   //   // 兼容旧版酷我源搜索列表过滤128k音质的bug
   //   if (!(musicInfo.source == 'kw' && type == '128k')) throw new Error('该歌曲没有可播放的音频')

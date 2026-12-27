@@ -21,6 +21,7 @@ import type {
 } from './state'
 
 const cache = new Map<string, any>()
+export const clearSongListCache = () => { cache.clear() }
 const pendingDetails = new Map<string, Promise<ListDetailInfo>>()
 let activeList: { key: string, promise: Promise<void> } | undefined
 

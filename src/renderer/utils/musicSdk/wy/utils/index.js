@@ -1,16 +1,29 @@
 import { httpFetch } from '../../../request'
 import { eapi, weapi } from './crypto'
 
+// Cookie header on the outer POST is ignored by eapi/batch for some endpoints;
+// NetEase reads session cookies from the inner `header` param of eapi envelope.
 export const eapiRequest = (url, data, cookie) => {
   const headers = {
     'User-Agent': 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/60.0.3112.90 Safari/537.36',
     origin: 'https://music.163.com',
+    Referer: 'https://music.163.com/',
+  }
+  const mergedData = data && typeof data === 'object' ? { ...data } : data
+  if (cookie && mergedData && typeof mergedData === 'object') {
+    mergedData.header = {
+      os: 'pc',
+      appver: '3.1.17.204416',
+      cookie,
+    }
   }
   if (cookie) headers.Cookie = cookie
-  return httpFetch('http://interface.music.163.com/eapi/batch', {
+  // Use HTTPS on the primary music host (most reliable TLS endpoint).
+  const body = typeof mergedData === 'object' ? eapi(url, mergedData) : eapi(url, mergedData)
+  return httpFetch('https://music.163.com/eapi/batch', {
     method: 'post',
     headers,
-    form: eapi(url, data),
+    form: body,
   })
   // requestObj.promise = requestObj.promise.then(({ body }) => {
   //   // console.log(raw)

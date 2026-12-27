@@ -118,7 +118,7 @@ export default {
       try {
         const search = musicSdk[source]?.musicSearch
         if (typeof search?.search != 'function') throw new Error('Search is not supported')
-        const response = await search.search('爱', 1, 10)
+        const response = await search.search('爱', 1, source === 'kw' && sourceQualities.includes('master') ? 50 : 10)
         list = Array.isArray(response?.list) ? response.list : []
       } catch (error) {
         console.warn('[quality check] sample search failed:', source, error)

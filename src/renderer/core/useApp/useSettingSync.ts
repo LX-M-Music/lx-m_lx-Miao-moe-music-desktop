@@ -3,7 +3,7 @@ import { proxy, sync } from '@renderer/store'
 import { appSetting } from '@renderer/store/setting'
 import { sendSyncAction } from '@renderer/utils/ipc'
 import { setLanguage } from '@root/lang'
-import { reloadUserApis, setUserApi } from '../apiSource'
+import { setUserApi } from '../apiSource'
 import { routeKey } from '@common/sourceRoutes'
 import { getLoadBalanceSettingsKey } from '@common/downloadLoadBalance'
 import { applyAppFont } from '@renderer/utils/fonts'
@@ -21,10 +21,10 @@ export default () => {
     void setUserApi().catch(console.error)
   })
 
-  // Download load balancing may load extra custom-source runtimes; reload
-  // statuses when its switch or per-platform selection changes.
+  // Download load balancing may load extra custom-source runtimes; sync statuses
+  // incrementally so changing pool checkboxes never tears down active playback.
   watch(() => getLoadBalanceSettingsKey(appSetting), () => {
-    void reloadUserApis().catch(console.error)
+    void setUserApi().catch(console.error)
   })
 
   watch(() => [appSetting['common.font'], appSetting['common.langId']], () => {

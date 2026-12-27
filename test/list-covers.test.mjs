@@ -17,8 +17,9 @@ const mg = load('musicSdk/mg/musicInfo.js', {
   './coverUrl': cover, '../requestCache': { createRequestCache: () => {} },
   '../../index': { formatPlayTime: String, sizeFormate: String }, '../utils': { formatSingerName: String },
 })
+const kwQuality = load('musicSdk/kw/qualityMap.js')
 const kw = load('musicSdk/kw/songList.js', {
-  '../../index': { formatPlayTime: String, decodeName: String }, './util': { formatSinger: String },
+  '../../index': { formatPlayTime: String, decodeName: String }, './util': { formatSinger: String }, './qualityMap': kwQuality,
 }).default
 const { getCoverThumbnail } = load('coverThumbnail.ts')
 

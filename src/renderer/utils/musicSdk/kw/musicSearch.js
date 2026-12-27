@@ -4,6 +4,7 @@ import { httpFetch } from '../../request'
 import { formatPlayTime, decodeName } from '../../index'
 // import { debug } from '../../utils/env'
 import { formatSinger } from './util'
+import { parseKwNMInfo } from './qualityMap'
 import { assertSearch, readSearchBody, withSearchFallback } from '../searchFallback'
 import { webSearch } from './searchFallback'
 
@@ -36,42 +37,7 @@ export default {
       let songId = String(info.MUSICRID).replace('MUSIC_', '')
       // const format = (info.FORMATS || info.formats).split('|')
 
-      const types = []
-      const _types = {}
-
-      let infoArr = typeof info.N_MINFO === 'string' ? info.N_MINFO.split(';') : []
-      for (let info of infoArr) {
-        info = info.match(this.regExps.mInfo)
-        if (info) {
-          switch (info[2]) {
-            case '4000':
-              types.push({ type: 'flac24bit', size: info[4] })
-              _types.flac24bit = {
-                size: info[4].toLocaleUpperCase(),
-              }
-              break
-            case '2000':
-              types.push({ type: 'flac', size: info[4] })
-              _types.flac = {
-                size: info[4].toLocaleUpperCase(),
-              }
-              break
-            case '320':
-              types.push({ type: '320k', size: info[4] })
-              _types['320k'] = {
-                size: info[4].toLocaleUpperCase(),
-              }
-              break
-            case '128':
-              types.push({ type: '128k', size: info[4] })
-              _types['128k'] = {
-                size: info[4].toLocaleUpperCase(),
-              }
-              break
-          }
-        }
-      }
-      types.reverse()
+      const { types, _types } = parseKwNMInfo(info.N_MINFO || info.n_minfo, info.FORMATS || info.formats)
 
       let interval = parseInt(info.DURATION)
 

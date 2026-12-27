@@ -1,6 +1,7 @@
 import { httpFetch } from '../../request'
 import { decodeName, formatPlayTime } from '../../index'
 import { formatSinger, objStr2JSON } from './util'
+import { parseKwNMInfo } from './qualityMap'
 
 // let requestObj_list
 export default {
@@ -11,45 +12,7 @@ export default {
     // console.log(rawList.length, rawList2.length)
     return rawList.map((item, inedx) => {
       const duration = Number(item.duration)
-      let formats = item.formats.split('|')
-      let types = []
-      let _types = {}
-      if (formats.includes('MP3128')) {
-        types.push({ type: '128k', size: null })
-        _types['128k'] = {
-          size: null,
-        }
-      }
-      // if (formats.includes('MP3192')) {
-      //   types.push({ type: '192k', size: null })
-      //   _types['192k'] = {
-      //     size: null,
-      //   }
-      // }
-      if (formats.includes('MP3H')) {
-        types.push({ type: '320k', size: null })
-        _types['320k'] = {
-          size: null,
-        }
-      }
-      // if (formats.includes('AL')) {
-      //   types.push({ type: 'ape', size: null })
-      //   _types.ape = {
-      //     size: null,
-      //   }
-      // }
-      if (formats.includes('ALFLAC')) {
-        types.push({ type: 'flac', size: null })
-        _types.flac = {
-          size: null,
-        }
-      }
-      if (formats.includes('HIRFLAC')) {
-        types.push({ type: 'flac24bit', size: null })
-        _types.flac24bit = {
-          size: null,
-        }
-      }
+      const { types, _types } = parseKwNMInfo(item.N_MINFO || item.n_minfo, item.formats || item.FORMATS)
       // types.reverse()
       return {
         singer: formatSinger(decodeName(item.artist)),

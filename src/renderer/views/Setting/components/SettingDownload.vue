@@ -52,6 +52,11 @@ dd
     base-checkbox(id="setting_download_isUseOtherSource" :model-value="appSetting['download.isUseOtherSource']" :label="$t('setting__is_enable')" @update:model-value="updateSetting({'download.isUseOtherSource': $event})")
   div
 dd
+  h3#download_size_verify {{ $t('setting__download_size_verify') }}
+  div
+    base-checkbox(id="setting_download_sizeVerifyEnabled" :model-value="appSetting['download.sizeVerifyEnabled']" :label="$t('setting__is_enable')" @update:model-value="updateSetting({'download.sizeVerifyEnabled': $event})")
+  p.p.gap-top(:class="$style.sizeVerifyDesc") {{ $t('setting__download_size_verify_desc') }}
+dd
   h3#download_load_balance
     | {{ $t('setting__download_load_balance') }}
     svg-icon(class="help-icon" name="help-circle-outline" :aria-label="$t('setting__download_load_balance_tip')")

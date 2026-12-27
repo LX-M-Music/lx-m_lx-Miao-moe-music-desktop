@@ -6,7 +6,7 @@ export const getUnconfirmedQualities = (declared, options) => {
 }
 const EXTRA_QUALITYS = new Set(['hires', 'atmos', 'atmos_plus', 'master'])
 export const isExtraDownloadQuality = type => EXTRA_QUALITYS.has(type)
-const HIGH_QUALITYS = new Set(['flac24bit', ...EXTRA_QUALITYS])
+const validSize = value => Number.parseFloat(value) > 0 ? value : null
 const OLD_WY_QUALITY_ORDER = ['128k', '320k', 'flac', 'flac24bit']
 const QUALITY_DOWNGRADE_ORDER = [...QUALITY_ORDER].reverse()
 // 与 core/music/utils.ts 的 TRY_QUALITYS_LIST 保持同一顺序：从用户选择档位开始逐级降级。
@@ -31,16 +31,29 @@ const recoverOldWyArtistQualitys = (musicInfo, qualitys) => {
 }
 
 export const shouldRefreshDownloadQuality = (musicInfo, sourceQualityList, listId) => Boolean(
-  listId && musicInfo?.source !== 'local' && musicInfo?.name && musicInfo?.id &&
-  !musicInfo.meta?._qualitys?.flac24bit && sourceQualityList.some(type => HIGH_QUALITYS.has(type)),
+  musicInfo?.source !== 'local' && musicInfo?.name && musicInfo?.id &&
+  (!listId || getDownloadQualityOptions(musicInfo, sourceQualityList).some(item => !item.size)),
 )
 
 export const mergeMatchedSearchQuality = (musicInfo, searchList) => {
   const match = searchList.find(item => item?.source === musicInfo.source && item.id === musicInfo.id)
   if (!Array.isArray(match?.meta?.qualitys) || !match.meta._qualitys) return musicInfo
+  const details = { ...musicInfo.meta._qualitys }
+  const rows = new Map()
+  for (const meta of [musicInfo.meta, match.meta]) {
+    for (const [type, detail] of Object.entries(meta._qualitys || {})) {
+      details[type] = { ...details[type], ...detail, size: validSize(detail?.size) || validSize(details[type]?.size) }
+    }
+    for (const row of recoverOldWyArtistQualitys(musicInfo, meta.qualitys || [])) {
+      const { type } = row
+      const size = validSize(row.size) || details[type]?.size || rows.get(type)?.size || null
+      details[type] = { ...details[type], size }
+      rows.set(type, { ...rows.get(type), ...row, size })
+    }
+  }
   return {
     ...musicInfo,
-    meta: { ...musicInfo.meta, qualitys: match.meta.qualitys, _qualitys: match.meta._qualitys },
+    meta: { ...musicInfo.meta, qualitys: [...rows.values()], _qualitys: details },
   }
 }
 
@@ -54,17 +67,25 @@ export const getDownloadQualityOptions = (musicInfo, sourceQualityList) => {
   const options = new Map()
   for (const quality of songQualitys) {
     if (!supported.has(quality.type) || !QUALITY_ORDER.includes(quality.type)) continue
-    const item = { ...quality, size: quality.size || musicInfo?.meta?._qualitys?.[quality.type]?.size || null }
+    const item = { ...quality, size: validSize(quality.size) || validSize(musicInfo?.meta?._qualitys?.[quality.type]?.size) }
     const previous = options.get(quality.type)
     if (!previous || (!previous.size && item.size)) options.set(quality.type, item)
   }
 
   // 自定义源声明的 qualitys 就是能力清单：声明过且在下载档位表内的全部可选，
   // 不再要求歌曲元数据里也出现该档位。元数据只用于补充已有的大小等信息。
+  // 如果当前平台没有加载到自定义源声明（例如内置源或音源未就绪），仍用歌曲自身
+  // 元数据提供的音质档位，而不是给出空白对话框。
+  if (!declared.length) {
+    for (const quality of songQualitys) {
+      if (!QUALITY_ORDER.includes(quality.type) || options.has(quality.type)) continue
+      options.set(quality.type, { ...quality, size: validSize(quality.size) || validSize(musicInfo.meta._qualitys?.[quality.type]?.size) })
+    }
+  }
   for (const type of supported) {
     if (!QUALITY_ORDER.includes(type) || options.has(type)) continue
     const detail = musicInfo?.meta?._qualitys?.[type]
-    options.set(type, { type, size: detail?.size || null })
+    options.set(type, { type, size: validSize(detail?.size) })
   }
   return [...options.values()].sort((a, b) => QUALITY_ORDER.indexOf(a.type) - QUALITY_ORDER.indexOf(b.type))
 }
@@ -106,15 +127,16 @@ export const getDeclaredTryQualityList = (highQuality, sourceQualityList) => {
 export const selectQualityCheckSamples = (list, quality, limit = 2) => {
   if (!Array.isArray(list) || limit <= 0) return []
   const has = (info, type) => !!info?._types?.[type] || !!info?.types?.some(item => item?.type === type)
-  const matches = info => has(info, quality) || (EXTRA_QUALITYS.has(quality) && has(info, 'flac24bit'))
   const matched = []
+  const fallback = []
   const rest = []
   for (const info of list) {
     if (!info) continue
-    if (matches(info)) matched.push(info)
+    if (has(info, quality)) matched.push(info)
+    else if (EXTRA_QUALITYS.has(quality) && (has(info, 'flac24bit') || has(info, 'hires'))) fallback.push(info)
     else rest.push(info)
   }
-  return [...matched, ...rest].slice(0, limit)
+  return [...matched, ...fallback, ...rest].slice(0, limit)
 }
 
 /**

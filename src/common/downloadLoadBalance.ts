@@ -39,3 +39,25 @@ export const isLoadBalanceApiSelected = (setting: LX.AppSetting, apiId: string):
 export const getLoadBalanceSettingsKey = (setting: LX.AppSetting): string => {
   return JSON.stringify([setting['download.loadBalance'], setting['download.loadBalanceSources']])
 }
+
+/**
+ * Order candidate pool sources by quality fidelity BEFORE round-robin cursor:
+ * sources that explicitly declare the requested quality come first; sources
+ * that can only degrade are tried only after every full-quality source failed.
+ * Within each group, the round-robin start cursor is preserved.
+ */
+export const orderLoadBalancePoolByQuality = <T extends { qualitys: LX.Quality[] }>(
+  pool: T[],
+  requestedQuality: string,
+  startIndex = 0,
+): Array<{ item: T, index: number, isExact: boolean }> => {
+  const exact: Array<{ item: T, index: number, isExact: boolean }> = []
+  const degraded: Array<{ item: T, index: number, isExact: boolean }> = []
+  for (let offset = 0; offset < pool.length; offset++) {
+    const index = (startIndex + offset) % pool.length
+    const item = pool[index]
+    const isExact = item.qualitys.includes(requestedQuality as LX.Quality)
+    ;(isExact ? exact : degraded).push({ item, index, isExact })
+  }
+  return [...exact, ...degraded]
+}

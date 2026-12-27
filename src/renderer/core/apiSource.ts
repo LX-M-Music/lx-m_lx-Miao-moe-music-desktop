@@ -1,9 +1,9 @@
 import { reactive } from '@common/utils/vueTools'
 import { activeIds, routeKey } from '@common/sourceRoutes'
-import { apiSource, qualityList, userApi } from '@renderer/store'
+import { apiSource, userApi } from '@renderer/store'
 import { appSetting } from '@renderer/store/setting'
 import { setUserApi as setUserApiAction } from '@renderer/utils/ipc'
-import { isMusicFreeSource } from '@common/musicFree'
+import { isLoadBalanceApiSelected } from '@common/downloadLoadBalance'
 
 export const providerStatus = reactive(new Map<string, LX.UserApi.UserApiStatus>())
 // Extra custom sources loaded only for download load balancing report their
@@ -20,12 +20,16 @@ export const finishApiInit = () => {
   if (!window.lx.apiInitPromise[1]) window.lx.apiInitPromise[2](true)
 }
 
+let lastLoadBalanceKey = ''
 export const setUserApi = async(force = false) => {
   const key = routeKey(appSetting)
-  if (!force && apiSource.value === key) return
+  const lbKey = JSON.stringify([appSetting['download.loadBalance'], appSetting['download.loadBalanceSources']])
+  const balanceOnly = !force && key === apiSource.value && lbKey !== lastLoadBalanceKey
+  lastLoadBalanceKey = lbKey
+  if (!force && apiSource.value === key && !balanceOnly) return
   const current = ++revision
   apiSource.value = key
-  if (window.lx.apiInitPromise[1]) {
+  if (window.lx.apiInitPromise[1] && !balanceOnly) {
     window.lx.apiInitPromise[0] = new Promise<boolean>(resolve => {
       window.lx.apiInitPromise[1] = false
       window.lx.apiInitPromise[2] = (result: boolean) => {
@@ -34,15 +38,19 @@ export const setUserApi = async(force = false) => {
       }
     })
   }
+  const keepStatus = new Map<string, LX.UserApi.UserApiStatus>()
+  for (const [id, status] of providerStatus) {
+    if (status.status && activeIds(appSetting).includes(id)) keepStatus.set(id, status)
+  }
   providerStatus.clear()
-  loadBalanceProviderStatus.clear()
-  userApi.apis = {}
-  userApi.status = false
-  userApi.message = 'initing'
-  qualityList.value = Object.fromEntries(Object.entries(qualityList.value).filter(([id]) => isMusicFreeSource(id)))
+  for (const [id, status] of keepStatus) providerStatus.set(id, status)
+  for (const [id, status] of loadBalanceProviderStatus) {
+    if (!status.status || (!force && !isLoadBalanceApiSelected(appSetting, id))) loadBalanceProviderStatus.delete(id)
+  }
   finishApiInit()
   try {
-    await setUserApiAction(force ? 'reload' : 'sync')
+    // When only the load-balance pool changed, never reload active provider windows.
+    await setUserApiAction('sync')
   } catch (error) {
     if (current !== revision) return
     for (const id of activeIds(appSetting)) providerStatus.set(id, { status: false, message: String(error) })

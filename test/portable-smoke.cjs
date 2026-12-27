@@ -9,7 +9,7 @@ const exe = path.join(app, 'LX-M Music.exe')
 assert(fs.existsSync(exe))
 const test = fs.mkdtempSync(path.join(build, 'smoke-'))
 const data = path.join(test, 'portable/userData/LxDatas')
-const env = { ...process.env, PORTABLE_EXECUTABLE_DIR: test }
+const env = { ...process.env, PORTABLE_EXECUTABLE_DIR: test, LX_M_DISABLE_APPDATA_PROMPT: '1' }
 delete env.ELECTRON_RUN_AS_NODE
 const run = () => {
   const result = spawnSync(exe, ['--enable-logging', '--host-resolver-rules=MAP * ~NOTFOUND'], {

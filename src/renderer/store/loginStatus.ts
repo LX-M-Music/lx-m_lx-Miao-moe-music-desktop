@@ -136,6 +136,6 @@ export const checkAccount = async(source: CookieSource, force = false): Promise<
 }
 
 /** 实测所有已保存 Cookie 的平台（启动 / 打开登录弹窗时调用） */
-export const checkAllAccounts = (force = false): Promise<void> => {
-  return Promise.all(COOKIE_SOURCES.map(source => checkAccount(source, force).catch(() => {}))).then(() => {})
+export const checkAllAccounts = async(force = false): Promise<void> => {
+  await Promise.all(COOKIE_SOURCES.map(async(source) => { await checkAccount(source, force).catch(() => {}) }))
 }

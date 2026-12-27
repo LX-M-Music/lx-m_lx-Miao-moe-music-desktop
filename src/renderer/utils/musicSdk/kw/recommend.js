@@ -1,8 +1,9 @@
 /**
  * 酷我音乐 主页「猜你喜欢」推荐歌单（个人定向）
  *
- * 已设置 Cookie（kw_token）时调用 www.kuwo.cn 的 rcm 推荐接口（需 csrf 头，取自 kw_token）：
- *  未设置 Cookie 或请求失败时降级为 PC 端推荐歌单（getRcmPlayList）
+ * 登录后优先获取 Cookie 并确保 kw_token 存在；官方 rcm 接口未下发 token
+ * 或返回非法请求时，自动降级到 PC 端推荐歌单（已验证公开可用），
+ * 并保留每项的 digest-<digest>__<id> 形式，保证详情页能按类型正确加载。
  */
 import { httpFetch } from '../../request'
 import { getCookie, hasCookie, getCookieValue } from '../../cookieManager'
@@ -14,35 +15,61 @@ const formatPlayCount = (num) => {
   return String(num)
 }
 
-const filterRcmList = (rawList) => (rawList ?? []).map(item => ({
-  id: String(item.id),
-  name: item.name,
-  img: item.img,
+const wrapKwId = (item) => `digest-${item.digest ?? 8}__${item.id}`
+
+const filterList = (rawList) => (rawList ?? []).map(item => ({
+  id: wrapKwId(item),
+  name: item.name ?? item.title ?? '',
+  img: item.img ?? item.pic ?? '',
   author: item.uname ?? '',
   play_count: formatPlayCount(item.listencnt),
   total: String(item.total ?? ''),
   desc: item.desc ?? '',
   source: 'kw',
-}))
+})).filter(item => item.name)
+
+let tokenFetchPromise = null
+// kw_token is issued by kuwo when visiting the homepage; cookie login on mobile or
+// QQ/WeChat may only carry `userid`, so fetch a fresh token + cookie pair when absent.
+const ensureKwTokenCookie = async() => {
+  const current = getCookie('kw')
+  if (getCookieValue(current, 'kw_token')) return current
+  if (!tokenFetchPromise) {
+    tokenFetchPromise = httpFetch('https://www.kuwo.cn/', {
+      timeout: 8000,
+      headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124.0.0.0 Safari/537.36' },
+    }).promise.then(({ headers }) => {
+      const setCookies = headers?.['set-cookie'] ?? []
+      const tokens = (Array.isArray(setCookies) ? setCookies : [setCookies])
+        .map(line => /kw_token=([^;]+)/i.exec(line || ''))
+        .filter(Boolean)
+        .map(match => match[1])
+      if (!tokens.length) return ''
+      const merged = current ? `${current}; kw_token=${tokens[0]}` : `kw_token=${tokens[0]}`
+      return merged
+    }).catch(() => '').finally(() => { tokenFetchPromise = null })
+  }
+  return (await tokenFetchPromise) || current
+}
 
 export default {
   limit: 30,
   successCode: 200,
 
-  // 主页「猜你喜欢」推荐歌单（需登录 Cookie）
-  getRcmIndexList(page, limit, tryNum = 0) {
-    if (tryNum > 2) return Promise.reject(new Error('try max num'))
-    return httpFetch(`http://www.kuwo.cn/api/www/rcm/index/songlist?pn=${page}&rn=${limit}&httpsStatus=1`, {
+  getRcmIndexList(page, limit, cookie, tryNum = 0) {
+    if (tryNum > 1) return Promise.reject(new Error('try max num'))
+    return httpFetch(`https://www.kuwo.cn/api/www/rcm/index/songlist?pn=${page}&rn=${limit}&httpsStatus=1&reqId=${Date.now()}`, {
       headers: {
-        Referer: 'http://www.kuwo.cn/',
-        'User-Agent': 'Mozilla/5.0',
-        Cookie: getCookie('kw'),
-        csrf: getCookieValue(getCookie('kw'), 'kw_token') ?? '',
+        Referer: 'https://www.kuwo.cn/',
+        Origin: 'https://www.kuwo.cn',
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124.0.0.0 Safari/537.36',
+        Cookie: cookie,
+        csrf: getCookieValue(cookie, 'kw_token') ?? '',
       },
     }).promise.then(({ body }) => {
-      if (body.code !== this.successCode || !body.data?.list) return this.getRcmIndexList(page, limit, ++tryNum)
+      if (body.code !== this.successCode || !body.data?.list?.length) return this.getRcmIndexList(page, limit, cookie, tryNum + 1)
       return {
-        list: filterRcmList(body.data.list),
+        list: filterList(body.data.list),
         total: body.data.total ?? body.data.list.length,
         limit,
         source: 'kw',
@@ -50,38 +77,24 @@ export default {
     })
   },
 
-  // PC 端推荐歌单（无需登录，作为兜底）
   getRcmPlayList(page, limit, tryNum = 0) {
     if (tryNum > 2) return Promise.reject(new Error('try max num'))
-    return httpFetch(`http://wapi.kuwo.cn/api/pc/classify/playlist/getRcmPlayList?loginUid=0&loginSid=0&appUid=76039576&pn=${page}&rn=${limit}&order=hot`)
-      .promise.then(({ body }) => {
-        if (body.code !== this.successCode || !body.data?.data) return this.getRcmPlayList(page, limit, ++tryNum)
-        const rawList = body.data.data
-        return {
-          list: rawList.map(item => ({
-            id: `digest-${item.digest}__${item.id}`,
-            name: item.name,
-            img: item.img,
-            author: item.uname ?? '',
-            play_count: formatPlayCount(item.listencnt),
-            total: String(item.total ?? ''),
-            desc: item.desc ?? '',
-            source: 'kw',
-          })),
-          total: body.data.total ?? rawList.length,
-          limit,
-          source: 'kw',
-        }
-      })
+    return httpFetch(`https://wapi.kuwo.cn/api/pc/classify/playlist/getRcmPlayList?loginUid=0&loginSid=0&appUid=76039576&pn=${page}&rn=${limit}&order=hot`).promise.then(({ body }) => {
+      if (body.code !== this.successCode || !body.data?.data?.length) return this.getRcmPlayList(page, limit, tryNum + 1)
+      return {
+        list: filterList(body.data.data),
+        total: body.data.total ?? body.data.data.length,
+        limit,
+        source: 'kw',
+      }
+    })
   },
 
-  /**
-   * 获取酷我音乐主页推荐歌单
-   * 已设置 Cookie 时返回「猜你喜欢」个人定向推荐，否则返回 PC 端推荐歌单
-   */
   getRecommendList(page = 1, limit = this.limit) {
     if (hasCookie('kw')) {
-      return this.getRcmIndexList(page, limit).catch(() => this.getRcmPlayList(page, limit))
+      return ensureKwTokenCookie()
+        .then(cookie => this.getRcmIndexList(page, limit, cookie).catch(() => null))
+        .then(result => result?.list?.length ? result : this.getRcmPlayList(page, limit))
     }
     return this.getRcmPlayList(page, limit)
   },

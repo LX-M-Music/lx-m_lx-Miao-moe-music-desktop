@@ -24,24 +24,35 @@ export const normalizeUserApiMusicUrlResponse = (response: unknown, requestedTyp
   const musicUrl = nested ?? payload
   if (typeof musicUrl.url !== 'string' || musicUrl.url.length > MAX_URL_LENGTH || !/^https?:/.test(musicUrl.url)) throw new Error('failed')
 
-  const quality = typeof musicUrl.quality === 'string'
-    ? musicUrl.quality
-    : typeof musicUrl.type === 'string'
-      ? musicUrl.type
-      : null
+  // Prefer explicit `type` over scripts that only echo the requested `quality`.
+  // When a script (like qq源all.js) downgrades 128k -> flac, it reports both
+  // type:'flac' and quality:'flac'; older scripts may echo quality while setting type.
+  const explicitType = typeof musicUrl.type === 'string' ? musicUrl.type : null
+  const declaredQuality = typeof musicUrl.quality === 'string' ? musicUrl.quality : null
+  const extraQuality = isObject(musicUrl.extra) && typeof musicUrl.extra.quality === 'string' ? musicUrl.extra.quality : null
+  const quality = explicitType ?? declaredQuality ?? extraQuality ?? payload.type ?? payload.quality ?? payload.extra?.quality
+
   const ekey = pickEkey(musicUrl, payload, musicUrl.extra, payload.extra)
-  const format = [musicUrl, payload].find(item => isObject(item) && typeof item.format === 'string' && item.format)?.format as string | undefined
+  const format = [musicUrl, payload, musicUrl.extra, payload.extra].find(item => isObject(item) && typeof item.format === 'string' && item.format)?.format as string | undefined
   const result: LX.UserApi.MusicUrlData = {
     type: requestedType,
     url: musicUrl.url,
   }
   if (ekey) result.ekey = ekey
   if (format) result.format = format
-  if (quality) result.extra = { quality: quality as LX.Quality }
+  if (typeof quality === 'string' && quality) result.extra = { quality: quality as LX.Quality }
+  for (const item of [musicUrl, musicUrl.extra, payload, payload.extra]) {
+    if (!isObject(item)) continue
+    const value = item.sizeBytes ?? item.fileSize ?? item.filesize ?? item.size
+    if (typeof value !== 'number' && !(typeof value === 'string' && /^\d+$/.test(value))) continue
+    if (!Number.isSafeInteger(Number(value)) || Number(value) <= 0) continue
+    result.sizeBytes = Number(value)
+    break
+  }
   return result
 }
 
 export const userApiQualityOf = (data: LX.UserApi.MusicUrlData | undefined): LX.Quality | null => {
-  const declared = data?.extra?.quality ?? data?.quality ?? data?.type
+  const declared = data?.extra?.quality ?? data?.type ?? data?.quality
   return typeof declared === 'string' && declared.length > 0 ? declared as LX.Quality : null
 }

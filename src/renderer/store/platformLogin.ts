@@ -4,6 +4,8 @@ import { isCookieValid, type CookieSource } from '@renderer/utils/cookieManager'
 import { cancelLoginCookieEmbedded, loginCookie, loginCookieEmbedded, type CookieLoginResult } from '@renderer/utils/ipc'
 import { appSetting, updateSetting } from './setting'
 import { COOKIE_SETTING_KEYS, refreshLoginStatus } from './loginStatus'
+import { clearSongListCache, clearListDetail } from './songList/action'
+import { listInfo, songListRefreshTick } from './songList/state'
 
 export type PlatformLoginMode = 'embedded' | 'browser'
 interface LoginState { mode?: PlatformLoginMode, error: string, success: boolean }
@@ -11,6 +13,20 @@ interface LoginTask { mode: PlatformLoginMode, superseded: boolean, promise: Pro
 export const platformLoginStates = reactive<Partial<Record<CookieSource, LoginState>>>({})
 const tasks = new Map<CookieSource, LoginTask>()
 export const clearPlatformLoginState = (source: CookieSource) => { if (!tasks.has(source)) platformLoginStates[source] = undefined }
+
+/**
+ * After platform login (or cookie save), invalidate recommendation caches and
+ * reload the song-list recommendation view so a previous "加载失败" is replaced.
+ */
+export const refreshAfterLogin = (source: CookieSource) => {
+  clearSongListCache()
+  clearListDetail()
+  listInfo.key = ''
+  songListRefreshTick.value++
+  void import('./home').then(async({ getAndSetHomeFeed }) => {
+    await getAndSetHomeFeed(source as LX.OnlineSource, true)
+  }).catch(() => {})
+}
 
 // Share in-flight attempts between the home modal and platform settings.
 export const loginPlatform = async(source: CookieSource, mode: PlatformLoginMode): Promise<CookieLoginResult | undefined> => {
@@ -35,6 +51,7 @@ export const loginPlatform = async(source: CookieSource, mode: PlatformLoginMode
       await updateSetting({ [key]: result.cookie })
       appSetting[key] = result.cookie
       refreshLoginStatus()
+      refreshAfterLogin(source)
       state.success = true
       return result
     } catch (error) {

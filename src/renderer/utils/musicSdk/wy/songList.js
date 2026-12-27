@@ -11,6 +11,7 @@ import { eapiRequest } from './utils/index'
 import { formatSingerName } from '../utils'
 import { createRequestCache } from '../requestCache'
 import { providerError, retryProviderRequest } from '../requestErrors'
+import { getCookie } from '../../cookieManager'
 
 const cachedPlaylist = createRequestCache(30000, 8)
 
@@ -74,7 +75,9 @@ export default {
 
     const { id, cookie } = await this.getListId(rawId)
     if (cookie) this.cookie = cookie
-    const requestCookie = this.cookie
+    // Prefer the logged-in account cookie so private / login-only playlists open
+    // just like they do through the account sync interface.
+    const requestCookie = cookie || (getCookie('wy') || this.cookie)
 
     const body = await cachedPlaylist(JSON.stringify([id, requestCookie]), () => retryProviderRequest(async() => {
       const requestObj_listDetail = eapiRequest('/api/v3/playlist/detail', {

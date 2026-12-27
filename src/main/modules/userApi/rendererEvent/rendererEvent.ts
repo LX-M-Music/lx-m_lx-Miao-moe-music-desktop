@@ -127,7 +127,13 @@ let changing = Promise.resolve()
 export const setApi = async(mode: string) => {
   changing = changing.catch(() => {}).then(async() => {
     const ids = [...new Set([...activeIds(global.lx.appSetting), ...getLoadBalanceApiIds(global.lx.appSetting)])]
-    for (const id of runtimes.keys()) if (!ids.includes(id) || mode === 'reload') unloadApi(id)
+    // Keep already-running provider windows alive during incremental changes:
+    // destroying every runtime on each load-balance toggle interrupts in-flight playback.
+    if (mode === 'reload') {
+      for (const id of runtimes.keys()) unloadApi(id)
+    } else {
+      for (const id of runtimes.keys()) if (!ids.includes(id)) unloadApi(id)
+    }
     await Promise.all(ids.map(loadApi))
   })
   await changing
@@ -143,7 +149,12 @@ export const cancelRequest = (key: string) => {
 
 export const request = async({ requestKey, data, apiId }: LX.UserApi.UserApiRequestParams): Promise<any> => {
   const id = apiId ?? activeApi(global.lx.appSetting, data.source)
-  if (apiId != null && !runtimes.has(apiId)) throw new Error('source unavailable')
+  if (apiId != null && !runtimes.has(apiId)) {
+    // An explicitly targeted custom source (load-balance pool or fallback) may not be
+    // running yet (e.g. balanceOnly reload skipped or window crashed). Lazily start it
+    // and reuse its cached init status so callers never get 'source unavailable'.
+    await loadApi(apiId).catch(() => {})
+  }
   const owner = runtimes.get(id)
   if (!owner?.status?.status || !owner.status.apiInfo?.sources?.[data.source as LX.Source]?.actions?.includes(data.action)) throw new Error('source unavailable')
   if (requests.has(requestKey)) throw new Error('duplicate request')

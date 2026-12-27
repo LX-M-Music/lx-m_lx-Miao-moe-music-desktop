@@ -244,7 +244,7 @@ export default {
       id: 'id_' + item.specialid,
       author: item.nickname,
       name: item.specialname,
-      time: dateFormat(item.publish_time || item.publishtime, 'Y-M-D'),
+      time: item.publish_time ? dateFormat(item.publish_time, 'Y-M-D') : '',
       img: item.img || item.imgurl,
       total: item.songcount,
       grade: item.grade,

@@ -1,13 +1,16 @@
 /**
- * 网易云音乐 主页推荐歌单（个人定向）
+ * 网易云音乐 主页推荐歌单
  *
- * 直接调用网易官方 weapi 接口 /weapi/personalized/playlist：
- *  - 已设置 Cookie（登录）时：返回登录用户主页的个性化推荐歌单
- *  - 未设置 Cookie 时：返回通用推荐歌单
+ * 优先使用 eapi（客户端通道）获取个性化推荐：
+ *  - 已登录：携带 MUSIC_U 与 __csrf 返回登录账号的个性化推荐
+ *  - 未登录 / eapi 失败：回退到公开的 /api/personalized/playlist（普通 GET 即可用），
+ *    不再因 weapi 加密体或 csrf 为空导致整个推荐页报错「加载失败」。
  */
 import { httpFetch } from '../../request'
 import { getCookie, getCookieValue } from '../../cookieManager'
-import { weapi } from './utils/crypto'
+import { eapiRequest } from './utils/index'
+
+const BROWSER_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
 
 const formatPlayCount = (num) => {
   if (num == null) return ''
@@ -25,36 +28,22 @@ const filterList = (rawList) => (rawList ?? []).map(item => ({
   total: '',
   desc: item.description ?? '',
   source: 'wy',
-}))
+})).filter(item => item.name)
 
 export default {
   limit: 30,
   successCode: 200,
 
-  /**
-   * 获取网易云主页推荐歌单
-   * 已设置 Cookie 时返回个人定向推荐，否则返回通用推荐
-   * @param page 页数（网易云推荐无分页，忽略）
-   * @param limit 数量
-   */
-  getRecommendList(page = 1, limit = this.limit) {
-    const cookie = getCookie('wy')
-    return httpFetch('https://music.163.com/weapi/personalized/playlist', {
-      method: 'post',
+  getPublicRecommendList(limit = this.limit) {
+    return httpFetch(`https://music.163.com/api/personalized/playlist?limit=${limit}&offset=0&total=true`, {
+      method: 'get',
       headers: {
-        'User-Agent': 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/60.0.3112.90 Safari/537.36',
+        'User-Agent': BROWSER_UA,
         Origin: 'https://music.163.com',
         Referer: 'https://music.163.com/',
-        Cookie: cookie,
       },
-      form: weapi({
-        limit,
-        total: true,
-        n: 1000,
-        csrf_token: getCookieValue(cookie, '__csrf') ?? '',
-      }),
     }).promise.then(({ body, statusCode }) => {
-      if (statusCode != 200 || !body || body.code !== this.successCode) throw new Error('获取推荐歌单失败')
+      if (statusCode != 200 || !body || body.code !== this.successCode || !Array.isArray(body.result)) throw new Error('获取公开推荐歌单失败')
       return {
         list: filterList(body.result),
         total: body.result?.length ?? 0,
@@ -62,5 +51,20 @@ export default {
         source: 'wy',
       }
     })
+  },
+
+  getRecommendList(page = 1, limit = this.limit) {
+    const cookie = getCookie('wy')
+    const hasMusicU = !!getCookieValue(cookie, 'MUSIC_U')
+    const params = { limit, total: true, n: 1000, csrf_token: getCookieValue(cookie, '__csrf') ?? '' }
+    const primary = hasMusicU
+      ? eapiRequest('/api/personalized/playlist', params, cookie).promise.then(({ body, statusCode }) => {
+        if (statusCode != 200 || !body || body.code !== this.successCode || !Array.isArray(body.result) || !body.result.length) {
+          throw new Error('获取推荐歌单失败')
+        }
+        return { list: filterList(body.result), total: body.result.length, limit, source: 'wy' }
+      })
+      : Promise.reject(new Error('no MUSIC_U'))
+    return primary.catch(() => this.getPublicRecommendList(limit)).catch(() => this.getPublicRecommendList(limit))
   },
 }

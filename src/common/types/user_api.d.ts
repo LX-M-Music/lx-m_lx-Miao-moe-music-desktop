@@ -55,6 +55,7 @@ declare namespace LX {
     interface MusicUrlData {
       type: LX.Quality
       url: string
+      sizeBytes?: number
       ekey?: string
       format?: string
       extra?: {

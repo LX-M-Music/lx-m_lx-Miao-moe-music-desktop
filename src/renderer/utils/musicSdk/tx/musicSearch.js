@@ -191,7 +191,17 @@ export default {
           size,
         }
       }
-      // types.reverse()
+      for (const [type, bytes] of [
+        ['hires', file.size_hires],
+        ['master', file.size_new?.[0]],
+        ['atmos', Number(file.size_new?.[1]) || file.size_dolby],
+        ['atmos_plus', file.size_new?.[2]],
+      ]) {
+        if (!(Number(bytes) > 0)) continue
+        const size = sizeFormate(Number(bytes))
+        types.push({ type, size })
+        _types[type] = { size }
+      }
       let albumId = ''
       let albumName = ''
       if (item.album) {

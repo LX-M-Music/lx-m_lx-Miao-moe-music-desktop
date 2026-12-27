@@ -146,7 +146,7 @@ test('getMusicType degrades to a declared tier when the requested tier is not de
   assert.equal(workerUtils.getMusicType(sparseMeta, 'atmos_plus', { wy: ['128k', '320k', 'flac', 'flac24bit', 'hires'] }), 'hires')
   assert.equal(workerUtils.getMusicType(sparseMeta, 'hires', { wy: ['128k', '320k', 'flac'] }), 'flac')
   assert.equal(workerUtils.getMusicType(sparseMeta, 'master', { wy: [] }), '128k')
-  assert.equal(workerUtils.getMusicType(sparseMeta, 'master', {}), '128k')
+  assert.equal(workerUtils.getMusicType(sparseMeta, 'master', {}), 'master')
 })
 
 // ---------------------------------------------------------------------------

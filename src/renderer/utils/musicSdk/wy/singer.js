@@ -1,4 +1,5 @@
 import { eapiRequest, weapiRequest } from './utils/index'
+import { getCookie } from '../../cookieManager'
 import { formatPlayTime, sizeFormate } from '../../index'
 import { formatSingerName } from '../utils'
 
@@ -54,7 +55,7 @@ export default {
       id,
       limit,
       offset: limit * (page - 1),
-    }).promise.then(({ body }) => {
+    }, getCookie('wy')).promise.then(({ body }) => {
       if (!body.songs || body.code != 200) throw new Error('get singer song list faild.')
 
       const list = this.filterSongList(body.songs)

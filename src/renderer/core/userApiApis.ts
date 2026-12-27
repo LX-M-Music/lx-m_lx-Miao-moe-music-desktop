@@ -60,7 +60,7 @@ export const createUserApiSourceApis = (apiInfo: LX.UserApi.UserApiInfo, sendReq
                 const actualType = declaredQuality && QUALITYS.includes(declaredQuality as typeof QUALITYS[number])
                   ? declaredQuality
                   : type
-                return { type: actualType, url }
+                return { type: actualType, url, ...(data.sizeBytes ? { sizeBytes: data.sizeBytes } : {}) }
               }).catch(async err => {
                 console.log(err.message)
                 return Promise.reject(err)
