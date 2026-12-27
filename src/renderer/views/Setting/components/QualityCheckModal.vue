@@ -33,7 +33,6 @@ material-modal(
 <script>
 import { computed, onBeforeUnmount, reactive, ref, useCssModule, watch } from '@common/utils/vueTools'
 import { qualityList, userApi } from '@renderer/store'
-import { appSetting } from '@renderer/store/setting'
 import musicSdk from '@renderer/utils/musicSdk'
 
 const sources = ['wy', 'tx', 'kg', 'kw', 'mg']
@@ -61,7 +60,7 @@ export default {
       return qualityList.value[source]?.length && typeof userApi.apis[source]?.getMusicUrl == 'function'
     }
     const hasAvailableSource = computed(() => {
-      return /^user_api/.test(appSetting['common.apiSource']) && userApi.status && sources.some(isSourceAvailable)
+      return userApi.status && sources.some(isSourceAvailable)
     })
     const cancelCheck = () => {
       runId++
@@ -83,8 +82,8 @@ export default {
       results[source][quality] = status
     }
     const hasQuality = (info, quality) => {
-      const sampleQuality = extendedQualities.has(quality) ? 'flac24bit' : quality
-      return !!info._types?.[sampleQuality] || info.types?.some(item => item.type == sampleQuality)
+      const has = type => !!info._types?.[type] || info.types?.some(item => item.type === type)
+      return has(quality) || (extendedQualities.has(quality) && has('flac24bit'))
     }
     const findSamples = (list, quality) => {
       return list.filter(info => hasQuality(info, quality)).slice(0, 2)
@@ -157,7 +156,7 @@ export default {
       if (!hasAvailableSource.value) return
 
       isChecking.value = true
-      // 所有平台共用同一个自定义源，按平台串行检测，避免并发请求触发限流导致整表误判失败
+      // 多个平台仍可能共用同一个源，按平台串行检测，避免触发限流。
       for (const source of sources) {
         if (currentRunId != runId) return
         await checkSource(source, currentRunId)
@@ -180,7 +179,7 @@ export default {
       if (visible) void startCheck()
       else cancelCheck()
     })
-    watch(() => [appSetting['common.apiSource'], userApi.status, qualityList.value], () => {
+    watch(() => [userApi.status, qualityList.value], () => {
       if (props.modelValue) void startCheck()
     })
     onBeforeUnmount(cancelCheck)

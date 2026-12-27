@@ -1,19 +1,24 @@
 import { formatError } from '@common/utils/errorMessage'
 import { showLoadError } from '@common/loadErrorNotice'
+import { QUALITYS } from '@common/constants'
+import { extractQmcMeta, isEncryptedAudio } from '@common/qmc'
+import { userApiQualityOf } from '@common/userApiResponse'
 import { onBeforeUnmount, watch } from '@common/utils/vueTools'
 import { useI18n } from '@renderer/plugins/i18n'
-import { onUserApiStatus, getUserApiList, sendUserApiRequest as sendUserApiRequestRemote, userApiRequestCancel, onShowUserApiUpdateAlert } from '@renderer/utils/ipc'
+import { createQmcStream, onUserApiStatus, getUserApiList, sendUserApiRequest as sendUserApiRequestRemote, userApiRequestCancel, onShowUserApiUpdateAlert } from '@renderer/utils/ipc'
 import { openUrl } from '@common/utils/electron'
 import { qualityList, userApi } from '@renderer/store'
 import { appSetting } from '@renderer/store/setting'
 import { dialog } from '@renderer/plugins/Dialog'
-import { setUserApi } from '@renderer/core/apiSource'
-import { isMusicFreeSource } from '@common/musicFree'
+import { finishApiInit, providerStatus, setUserApi } from '@renderer/core/apiSource'
+import { activeApi, activeIds, platforms } from '@common/sourceRoutes'
+import { startUserApiUpdateChecks } from '@renderer/core/userApiUpdates'
 
 const sendUserApiRequest: typeof sendUserApiRequestRemote = async(data) => {
   let stop: () => void
   return new Promise<void>((resolve, reject) => {
-    stop = watch(() => appSetting['common.apiSource'], () => {
+    stop = watch(() => activeApi(appSetting, data.data.source), () => {
+      userApiRequestCancel(data.requestKey)
       reject(new Error('source changed'))
     })
     void sendUserApiRequestRemote(data).then(resolve).catch(reject)
@@ -26,17 +31,22 @@ export default () => {
   const t = useI18n()
 
   const rUserApiStatus = onUserApiStatus(({ params: { status, message, apiInfo } }) => {
-    // console.log({ status, message, apiInfo })
-    userApi.status = status
-    userApi.message = status || message === 'initing' ? message : formatError(message, '', 'SOURCE_LOAD_FAILED')
-
-    if (!apiInfo || apiInfo.id !== appSetting['common.apiSource']) return
+    if (!apiInfo || !activeIds(appSetting).includes(apiInfo.id)) return
+    providerStatus.set(apiInfo.id, { status, message, apiInfo })
+    const apis: any = { ...userApi.apis }
+    const qualitys: LX.QualityList = { ...qualityList.value }
+    for (const id of platforms) {
+      if (activeApi(appSetting, id) !== apiInfo.id) continue
+      Reflect.deleteProperty(apis, id)
+      Reflect.deleteProperty(qualitys, id)
+    }
     if (status) {
       if (apiInfo.sources) {
-        let apis: any = {}
-        let qualitys: LX.QualityList = Object.fromEntries(Object.entries(qualityList.value).filter(([id]) => isMusicFreeSource(id)))
-        for (const [source, { actions, type, qualitys: sourceQualitys }] of Object.entries(apiInfo.sources)) {
-          if (type != 'music') continue
+        for (const source of platforms) {
+          if (activeApi(appSetting, source) !== apiInfo.id) continue
+          const info = apiInfo.sources[source]
+          if (info?.type !== 'music' || !Array.isArray(info.actions) || !Array.isArray(info.qualitys)) continue
+          const { actions, type, qualitys: sourceQualitys } = info
           apis[source as LX.Source] = {}
           for (const action of actions) {
             switch (action) {
@@ -58,9 +68,24 @@ export default () => {
                         },
                       },
                       // eslint-disable-next-line @typescript-eslint/promise-function-async
-                    }).then(res => {
-                      // console.log(res)
-                      return { type, url: res.data.url }
+                    }).then(async res => {
+                      const data = res?.data as LX.UserApi.MusicUrlData | undefined
+                      if (!data || typeof data.url !== 'string') throw new Error('failed')
+                      let url = data.url
+                      const qmcMeta = extractQmcMeta(data)
+                      if (qmcMeta && isEncryptedAudio(url, qmcMeta.format)) {
+                        url = await createQmcStream({
+                          url,
+                          ekey: qmcMeta.ekey,
+                          format: qmcMeta.format,
+                          source,
+                        })
+                      }
+                      const declaredQuality = userApiQualityOf(data)
+                      const actualType = declaredQuality && QUALITYS.includes(declaredQuality as typeof QUALITYS[number])
+                        ? declaredQuality
+                        : type
+                      return { type: actualType, url }
                     }).catch(async err => {
                       console.log(err.message)
                       return Promise.reject(err)
@@ -130,8 +155,6 @@ export default () => {
           }
           qualitys[source as LX.Source] = sourceQualitys
         }
-        qualityList.value = qualitys
-        userApi.apis = apis
       }
     } else {
       if (message) {
@@ -142,7 +165,9 @@ export default () => {
         })
       }
     }
-    if (!window.lx.apiInitPromise[1]) window.lx.apiInitPromise[2](status)
+    qualityList.value = qualitys
+    userApi.apis = apis
+    finishApiInit()
   })
 
   const rUserApiShowUpdateAlert = onShowUserApiUpdateAlert(({ params: { name, log, updateUrl } }) => {
@@ -174,15 +199,10 @@ export default () => {
   })
 
   return async() => {
-    await setUserApi(appSetting['common.apiSource'])
+    await setUserApi()
     void getUserApiList().then(list => {
-      // console.log(list)
-      // if (![...apiSourceInfo.map(s => s.id), ...list.map(s => s.id)].includes(appSetting['common.apiSource'])) {
-      //   console.warn('reset api')
-      //   let api = apiSourceInfo.find(api => !api.disabled)
-      //   if (api) apiSource.value = api.id
-      // }
       userApi.list = list
+      startUserApiUpdateChecks()
     }).catch(err => {
       console.log(err)
       showLoadError(err, 'SOURCE_LIST_LOAD_FAILED')

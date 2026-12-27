@@ -26,6 +26,12 @@
           {{ getTypeName(quality.type) }}{{ getQualitySizeLabel(quality) }}
         </base-btn>
         <base-btn v-if="isQualityPending" :class="$style.btn" disabled>{{ $t('loading') }}</base-btn>
+        <div v-else-if="unconfirmedQualities.length" :class="$style.hint" role="status">
+          {{ $t('download__quality_unconfirmed') }}
+          <div :class="$style.tiers">
+            <span v-for="type in unconfirmedQualities" :key="type">{{ type === 'flac24bit' ? 'FLAC 24Bit' : type.replace('_', ' ').toUpperCase() }}</span>
+          </div>
+        </div>
         <p v-if="qualityLookupFailed" :class="$style.hint" role="status">{{ $t('download__quality_lookup_failed') }}</p>
         <base-btn v-if="qualityLookupFailed" min :class="$style.btn" @click="refreshQuality(true)">{{ $t('reload') }}</base-btn>
       </template>
@@ -45,7 +51,7 @@ import { getMusicUrl as getStoredMusicUrl } from '@renderer/utils/ipc'
 import { getAudioFileSize } from '@renderer/utils/request'
 import { awaitRequest, getRequestSignal, withRequestDeadline } from '@renderer/utils/requestContext'
 import { sizeFormate } from '@common/utils/common'
-import { getDownloadQualityOptions, isExtraDownloadQuality, mergeMatchedSearchQuality, shouldRefreshDownloadQuality } from './downloadQuality'
+import { getDownloadQualityOptions, getUnconfirmedQualities, isExtraDownloadQuality, mergeMatchedSearchQuality, shouldRefreshDownloadQuality } from './downloadQuality'
 
 export default {
   props: {
@@ -103,6 +109,11 @@ export default {
     },
     sourceQualityList() {
       return this.qualityList[this.info.source] || []
+    },
+    unconfirmedQualities() {
+      // Vue unwraps these computed properties to arrays on the component instance.
+      // eslint-disable-next-line @typescript-eslint/unbound-method
+      return getUnconfirmedQualities(this.sourceQualityList, this.qualitys)
     },
     isQualityPending() {
       // 正在查询/补全音质时，未确认的高档位先不展示，留一个加载占位
@@ -297,7 +308,7 @@ export default {
   overflow-y: auto;
   display: flex;
   flex-flow: column nowrap;
-  justify-content: center;
+  > * { flex-shrink: 0; }
   h2 {
     font-size: 13px;
     color: var(--color-font);
@@ -319,6 +330,18 @@ export default {
   color: var(--color-font-label);
   font-size: 12px;
   text-align: center;
+}
+.tiers {
+  display: flex;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 8px;
+  span {
+    padding: 3px 6px;
+    border: 1px solid currentColor;
+    border-radius: 4px;
+  }
 }
 
 </style>

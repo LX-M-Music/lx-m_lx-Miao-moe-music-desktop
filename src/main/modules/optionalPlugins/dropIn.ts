@@ -43,6 +43,7 @@ const readState = async(statePath: string): Promise<DropInState> => {
 }
 
 const writeState = async(statePath: string, state: DropInState) => {
+  await fs.mkdir(path.dirname(statePath), { recursive: true })
   const temporary = `${statePath}.tmp`
   await fs.writeFile(temporary, JSON.stringify(state))
   await fs.rename(temporary, statePath)

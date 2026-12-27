@@ -3,6 +3,7 @@ import { formatError } from '@common/utils/errorMessage'
 import { deduplicationList, toNewMusicInfo } from '@renderer/utils'
 import musicSdk from '@renderer/utils/musicSdk'
 import { hasCookie } from '@renderer/utils/cookieManager'
+import { playlistDescription } from '@renderer/utils/playlistDescription'
 import { markRaw, markRawList } from '@common/utils/vueTools'
 import {
   tags,
@@ -20,6 +21,8 @@ import type {
 } from './state'
 
 const cache = new Map<string, any>()
+const pendingDetails = new Map<string, Promise<ListDetailInfo>>()
+let activeList: { key: string, promise: Promise<void> } | undefined
 
 export const setTags = (tagInfo: TagInfo, source: LX.OnlineSource) => {
   tags[source] = markRaw(tagInfo)
@@ -53,14 +56,14 @@ export const setListDetail = (result: ListDetailInfo, id: string, page: number) 
   else listDetailInfo.total = result.limit * page
   listDetailInfo.limit = result.limit
   listDetailInfo.page = page
-  listDetailInfo.info = markRaw({ ...result.info })
+  listDetailInfo.info = markRaw({ ...result.info, desc: playlistDescription(result.info?.desc) })
   if (result.list.length) listDetailInfo.noItemLabel = ''
   else if (page == 1) listDetailInfo.noItemLabel = window.i18n.t('no_item')
 }
 
 export const setSelectListInfo = (info: ListInfoItem) => {
   selectListInfo.author = info.author
-  selectListInfo.desc = info.desc
+  selectListInfo.desc = playlistDescription(info.desc)
   selectListInfo.id = info.id
   selectListInfo.img = info.img
   selectListInfo.name = info.name
@@ -94,12 +97,9 @@ export const getTags = async<T extends LX.OnlineSource>(source: T) => {
  * @returns
  */
 export const getAndSetList = async(source: LX.OnlineSource, tabId: string, sortId: string, page: number, isRefresh = false) => {
-  // let source = rootState.setting.songList.source
-  // let tabId = rootState.setting.songList.tagInfo.id
-  // let sortId = rootState.setting.songList.sortId
-  // console.log(sortId)
-  let key = `slist__${source}__${sortId}__${tabId}__${page}`
-  // if (state.list.list.length && state.list.key == key) return
+  const key = `slist__${source}__${sortId}__${tabId}__${page}`
+  // 路由切换期间新旧视图可能同时请求同一页，避免 SDK 取消后重发。
+  if (activeList?.key === key && listInfo.key === key) return activeList.promise
   if (!isRefresh) {
     if (listInfo.key == key && listInfo.list.length) return
     if (cache.has(key)) {
@@ -125,17 +125,27 @@ export const getAndSetList = async(source: LX.OnlineSource, tabId: string, sortI
   } else {
     request = musicSdk[source]?.songList.getList(sortId, tabId, page)
   }
-  return request?.then((result: ListInfo) => {
+  if (!request) {
+    clearList()
+    listInfo.noItemLabel = window.i18n.t('list__load_failed')
+    return
+  }
+  const promise = request.then((result: ListInfo) => {
+    if (activeList?.promise !== promise) return
     cache.set(key, result)
     if (key != listInfo.key) return
     setList(result, tabId, sortId, page)
   }).catch((error: any) => {
-    if (key != listInfo.key) return
+    if (key != listInfo.key || activeList?.promise !== promise) return
     clearList()
     listInfo.noItemLabel = formatError(error, window.i18n.t('list__load_failed'), 'LIST_LOAD_FAILED')
     console.log(error)
     throw error
+  }).finally(() => {
+    if (activeList?.promise === promise) activeList = undefined
   })
+  activeList = { key, promise }
+  return promise
 }
 
 /**
@@ -146,14 +156,20 @@ export const getAndSetList = async(source: LX.OnlineSource, tabId: string, sortI
  * @returns
  */
 export const getListDetail = async(id: string, source: LX.OnlineSource, page: number, isRefresh = false): Promise<ListDetailInfo> => {
-  let key = `sdetail__${source}__${id}__${page}`
+  const key = `sdetail__${source}__${id}__${page}`
+  const pending = pendingDetails.get(key)
+  if (pending) return pending
   if (!isRefresh && cache.has(key)) return cache.get(key)
-
-  return musicSdk[source]?.songList.getListDetail(id, page).then((result: ListDetailInfo) => {
+  if (isRefresh) cache.delete(key)
+  const api = musicSdk[source]?.songList
+  if (!api) throw new Error('source not found: ' + source)
+  const request = api.getListDetail(id, page).then((result: ListDetailInfo) => {
     result.list = markRawList(deduplicationList(result.list.map(m => toNewMusicInfo(m)) as LX.Music.MusicInfoOnline[]))
     cache.set(key, result)
     return result
-  })
+  }).finally(() => pendingDetails.delete(key))
+  pendingDetails.set(key, request)
+  return request
 }
 
 /**
@@ -164,19 +180,7 @@ export const getListDetail = async(id: string, source: LX.OnlineSource, page: nu
  * @returns
  */
 export const getListDetailAll = async(id: string, source: LX.OnlineSource, isRefresh = false): Promise<LX.Music.MusicInfoOnline[]> => {
-  // console.log(source, id)
-  // eslint-disable-next-line @typescript-eslint/promise-function-async
-  const loadData = (id: string, page: number): Promise<ListDetailInfo> => {
-    let key = `sdetail__${source}__${id}__${page}`
-    if (isRefresh && cache.has(key)) cache.delete(key)
-    return cache.has(key)
-      ? Promise.resolve(cache.get(key))
-      : musicSdk[source]?.songList.getListDetail(id, page).then((result: ListDetailInfo) => {
-        result.list = markRawList(deduplicationList(result.list.map(m => toNewMusicInfo(m)) as LX.Music.MusicInfoOnline[]))
-        cache.set(key, result)
-        return result
-      }) ?? Promise.reject(new Error('source not found' + source))
-  }
+  const loadData = async(id: string, page: number) => getListDetail(id, source, page, isRefresh)
   // eslint-disable-next-line @typescript-eslint/promise-function-async
   return loadData(id, 1).then((result: ListDetailInfo) => {
     if (result.total <= result.limit) return result.list

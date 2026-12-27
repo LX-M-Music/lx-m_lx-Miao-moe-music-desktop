@@ -1,14 +1,27 @@
+import { reactive } from '@common/utils/vueTools'
+import { activeIds, routeKey } from '@common/sourceRoutes'
 import { apiSource, qualityList, userApi } from '@renderer/store'
-import { appSetting, setApiSource } from '@renderer/store/setting'
+import { appSetting } from '@renderer/store/setting'
 import { setUserApi as setUserApiAction } from '@renderer/utils/ipc'
-import musicSdk from '@renderer/utils/musicSdk'
-import apiSourceInfo from '@renderer/utils/musicSdk/api-source-info'
 import { isMusicFreeSource } from '@common/musicFree'
 
-let prevId = ''
-export const setUserApi = async(apiId: string) => {
-  if (prevId == apiId) return
-  prevId = apiId
+export const providerStatus = reactive(new Map<string, LX.UserApi.UserApiStatus>())
+let revision = 0
+
+export const finishApiInit = () => {
+  const providers = activeIds(appSetting)
+  userApi.status = providers.some(id => providerStatus.get(id)?.status)
+  if (providers.some(id => !providerStatus.has(id))) return
+  userApi.message = userApi.status ? '' : providerStatus.get(providers[0])?.message
+  // A broken provider must not block unrelated platforms or built-in metadata.
+  if (!window.lx.apiInitPromise[1]) window.lx.apiInitPromise[2](true)
+}
+
+export const setUserApi = async(force = false) => {
+  const key = routeKey(appSetting)
+  if (!force && apiSource.value === key) return
+  const current = ++revision
+  apiSource.value = key
   if (window.lx.apiInitPromise[1]) {
     window.lx.apiInitPromise[0] = new Promise<boolean>(resolve => {
       window.lx.apiInitPromise[1] = false
@@ -18,32 +31,20 @@ export const setUserApi = async(apiId: string) => {
       }
     })
   }
-
-  if (/^user_api/.test(apiId)) {
-    qualityList.value = Object.fromEntries(Object.entries(qualityList.value).filter(([id]) => isMusicFreeSource(id)))
-    userApi.status = false
-    userApi.message = 'initing'
-
-    await setUserApiAction(apiId).then(() => {
-      if (prevId != apiId) return
-      apiSource.value = apiId
-    }).catch(err => {
-      if (prevId != apiId) return
-      if (!window.lx.apiInitPromise[1]) window.lx.apiInitPromise[2](false)
-      console.log(err)
-      let api = apiSourceInfo.find(api => !api.disabled)
-      if (!api) return
-      apiSource.value = api.id
-      if (api.id != appSetting['common.apiSource']) setApiSource(api.id)
-    })
-  } else {
-    // @ts-expect-error
-    qualityList.value = { ...Object.fromEntries(Object.entries(qualityList.value).filter(([id]) => isMusicFreeSource(id))), ...(musicSdk.supportQuality[apiId] ?? {}) }
-    apiSource.value = apiId
-    void setUserApiAction(apiId)
-    if (!window.lx.apiInitPromise[1]) window.lx.apiInitPromise[2](true)
+  providerStatus.clear()
+  userApi.apis = {}
+  userApi.status = false
+  userApi.message = 'initing'
+  qualityList.value = Object.fromEntries(Object.entries(qualityList.value).filter(([id]) => isMusicFreeSource(id)))
+  finishApiInit()
+  try {
+    await setUserApiAction(force ? 'reload' : 'sync')
+  } catch (error) {
+    if (current !== revision) return
+    for (const id of activeIds(appSetting)) providerStatus.set(id, { status: false, message: String(error) })
+    finishApiInit()
+    throw error
   }
-
-  if (prevId != apiId) return
-  if (apiId != appSetting['common.apiSource']) setApiSource(apiId)
 }
+
+export const reloadUserApis = async() => setUserApi(true)

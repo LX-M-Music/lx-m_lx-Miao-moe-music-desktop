@@ -44,14 +44,12 @@ dd(data-setting-search="setting__basic_theme theme")
 dd
   h3#basic_source {{ $t('setting__basic_source') }}
   div
-    .gap-top(v-for="item in apiSources" :key="item.id")
-      base-checkbox(
-        :id="`setting_api_source_${item.id}`" name="setting_api_source"
-        need :model-value="appSetting['common.apiSource']" :disabled="item.disabled" :value="item.id" :aria-label="item.label" @update:model-value="updateSetting({'common.apiSource': $event})")
-        span(:class="$style.sourceLabel")
-          | {{ item.name }}
-          span(v-if="item.desc" :class="$style.desc") {{ item.desc }}
-          span(v-if="item.statusLabel" :class="$style.status") {{ item.statusLabel }}
+    .gap-top(v-for="item in apiSources" :key="item.id" :class="$style.sourceRow")
+      label(:for="`setting_api_source_${item.id}`") {{ item.name }}
+      select(:id="`setting_api_source_${item.id}`" :disabled="item.accountFirst" :value="item.selected" @change="updateSetting({ [`common.apiSource.${item.id}`]: $event.target.value })")
+        option(value="temp") {{ $t('setting__source_none') }}
+        option(v-for="api in userApi.list" :key="api.id" :value="api.id") {{ api.name }} {{ api.version || '' }}
+      span(v-if="item.status" role="status") {{ item.status }}
     .p.gap-top.setting-actions
       base-btn.btn(min @click="isShowUserApiModal = true") {{ $t('setting__basic_source_user_api_btn') }}
       base-btn.btn(min @click="isShowQualityCheckModal = true") {{ $t('setting__basic_source_check_quality') }}
@@ -114,7 +112,9 @@ import { computed, ref, watch, reactive, shallowReactive } from '@common/utils/v
 import { userApi, themeId, themeInfo } from '@renderer/store'
 import { langList, useI18n } from '@root/lang'
 import { saveTheme, showSelectDialog } from '@renderer/utils/ipc'
-import apiSourceInfo from '@renderer/utils/musicSdk/api-source-info'
+import { isAccountFirst, platforms, selectedApi } from '@common/sourceRoutes'
+import { providerStatus } from '@renderer/core/apiSource'
+import { SOURCE_NAME } from '@renderer/utils/cookieManager'
 import { useTimeout } from '@renderer/core/player/timeoutStop'
 import { dialog } from '@renderer/plugins/Dialog'
 import { checkPath, createDir, joinPath, readLxConfigFile, saveStrToFile } from '@common/utils/nodejs'
@@ -333,34 +333,20 @@ export default {
 
     const isShowUserApiModal = ref(false)
     const isShowQualityCheckModal = ref(false)
-    const getApiStatus = () => {
-      let status
-      if (userApi.status) status = t('setting__basic_source_status_success')
-      else if (userApi.message == 'initing') status = t('setting__basic_source_status_initing')
-      else status = `${t('setting__basic_source_status_failed')}\n${userApi.message ? userApi.message : formatError(null, '', 'SOURCE_LOAD_FAILED')}`
-
-      return status
-    }
-    const apiSources = computed(() => {
-      return [
-        ...apiSourceInfo.map(api => ({
-          id: api.id,
-          name: api.name,
-          label: api.name,
-          disabled: api.disabled,
-        })),
-        ...userApi.list.map(api => ({
-          id: api.id,
-          name: api.name,
-          label: `${api.name}${api.id == appSetting['common.apiSource'] ? `[${getApiStatus()}]` : ''}`,
-          desc: [/^\d/.test(api.version) ? `v${api.version}` : api.version].filter(Boolean).join(', '),
-          statusLabel: api.id == appSetting['common.apiSource'] ? `[${getApiStatus()}]` : '',
-          status: api.status,
-          message: api.message,
-          disabled: false,
-        })),
-      ]
-    })
+    const apiSources = computed(() => platforms.map(id => {
+      const selected = selectedApi(appSetting, id)
+      const accountFirst = isAccountFirst(appSetting, id)
+      const provider = providerStatus.get(selected)
+      let status = ''
+      if (accountFirst) status = t('setting__source_account_first')
+      else if (selected !== 'temp') {
+        if (!provider) status = t('setting__basic_source_status_initing')
+        else if (!provider.status) status = t('setting__basic_source_status_failed')
+        else if (!provider.apiInfo?.sources?.[id]?.actions?.includes('musicUrl')) status = t('setting__source_unsupported')
+        else status = t('setting__basic_source_status_success')
+      }
+      return { id, name: id === 'local' ? t('setting__source_local') : SOURCE_NAME[id], selected, accountFirst, status }
+    }))
 
     const sourceNameTypes = computed(() => {
       return [
@@ -407,6 +393,7 @@ export default {
       isShowPlayTimeoutModal,
       timeLabel,
       apiSources,
+      userApi,
       isShowUserApiModal,
       isShowQualityCheckModal,
       langList,
@@ -599,21 +586,22 @@ export default {
   }
 }
 
-.sourceLabel {
-  flex: auto;
-  margin-left: 5px;
-  line-height: 1.5;
-  cursor: pointer;
-
-  .desc {
-    color: var(--color-500);
-    font-size: 12px;
-    margin-left: 5px;
+.sourceRow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  label { width: 6em; }
+  select {
+    width: min(260px, 100%);
+    padding: 5px 8px;
+    border: 1px solid var(--color-300);
+    border-radius: 5px;
+    background: var(--color-content-background);
+    color: var(--color-font);
+    &:disabled { opacity: .45; cursor: not-allowed; filter: grayscale(1); }
   }
-
-  .status {
-    margin-left: 5px;
-  }
+  span { color: var(--color-500); font-size: 12px; }
 }
 
 </style>

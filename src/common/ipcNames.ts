@@ -129,6 +129,7 @@ const modules = {
     get_user_api_list: 'get_user_api_list',
     request_user_api: 'request_user_api',
     request_user_api_cancel: 'request_user_api_cancel',
+    create_qmc_stream: 'create_qmc_stream',
     get_user_api_status: 'get_user_api_status',
     user_api_status: 'user_api_status',
     user_api_show_update_alert: 'user_api_show_update_alert',

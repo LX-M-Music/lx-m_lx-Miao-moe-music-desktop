@@ -1,0 +1,22 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "CommonJS",
+    "moduleResolution": "Node",
+    "esModuleInterop": true,
+    "strict": true,
+    "skipLibCheck": true,
+    "rootDir": "../src",
+    "outDir": "./.qmc-test-build",
+    "types": ["node"]
+  },
+  "include": [
+    "../src/main/modules/qmc/crypto.ts",
+    "../src/main/modules/qmc/network.ts",
+    "../src/main/modules/qmc/relay.ts",
+    "../src/common/qmc.ts",
+    "../src/common/userApiResponse.ts",
+    "../src/common/types/common.d.ts",
+    "../src/common/types/user_api.d.ts"
+  ]
+}

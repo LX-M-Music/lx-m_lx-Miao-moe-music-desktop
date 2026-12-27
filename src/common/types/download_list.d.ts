@@ -15,7 +15,7 @@ declare global {
       | 'error'
       | 'completed'
 
-      type FileExt = 'mp3' | 'flac' | 'wav' | 'ape'
+      type FileExt = 'mp3' | 'flac' | 'wav' | 'ape' | 'ogg' | 'm4a' | 'aac'
 
       interface ProgressInfo {
         progress: number

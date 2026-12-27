@@ -51,6 +51,7 @@
         <span v-if="!webdav.busy && webdav.result">{{ $t('setting__sync_webdav_last_time', { time: lastTime }) }}</span>
       </div>
       <SyncDiffPanel :diff="webdav.result?.diff" :title="$t('setting__sync_webdav_diff_title')" />
+      <PrivateWebDAV :disabled="disabled || dirty || !appSetting['sync.webdav.enable']" />
     </div>
   </dd>
 </template>
@@ -64,6 +65,7 @@ import { webdav, runWebDAVAction, webdavErrorMessage } from '@renderer/store/web
 import { useI18n } from '@renderer/plugins/i18n'
 import { dialog } from '@renderer/plugins/Dialog'
 import SyncDiffPanel from '@renderer/components/common/SyncDiffPanel.vue'
+import PrivateWebDAV from './PrivateWebDAV.vue'
 
 const t = useI18n()
 const sections = ['playlists', 'downloadHistory', 'downloadTasks', 'settings', 'dislike'] as const

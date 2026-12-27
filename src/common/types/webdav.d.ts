@@ -2,6 +2,17 @@ declare namespace LX {
   namespace WebDAV {
     type Section = 'playlists' | 'downloadHistory' | 'downloadTasks' | 'settings' | 'dislike'
     type Operation = 'test' | 'sync' | 'upload' | 'download'
+    // Never include these subjects in Section, automatic sync, history or backups.
+    type PrivateSubject = 'wy' | 'tx' | 'kg' | 'kw' | 'mg' | 'lx' | 'musicfree'
+    interface PrivateAction {
+      direction: 'upload' | 'download'
+      subject: PrivateSubject
+      passphrase: string
+    }
+    interface PrivateResult {
+      status: 'ok' | 'busy' | 'cancelled' | 'config' | 'empty' | 'missing' | 'invalid' | 'failed'
+      count?: number
+    }
 
     interface Config {
       url: string

@@ -100,6 +100,8 @@ flowchart LR
 4. 在“设置 → 播放设置 → 优先播放的音质”中选择音质。
 5. 使用基本设置中的“音源音质检测”检查各平台的音质请求结果。
 
+**QMC2 加密音频：** 自定义源可以直接返回 LX-X 2.0 的 `{ url, ekey, format, quality }`（也兼容纯 URL 字符串与 `{ data: { url, ekey } }` 包装）。对于 `.mflac` / `.mgg` 等 QMC2 资源，桌面端主进程会按请求的字节范围从 CDN 拉流并就地解密，仅通过 `127.0.0.1` 的随机 token URL 提供给播放器与下载器；`ekey` 不会写入播放地址缓存，本地中继 URL 也不会被当作可跨重启复用的直链。下载时按解密后的真实扩展名保存（例如 MGG 保存为 OGG）。
+
 **优先音质：** `128k` · `320k` · `flac` · `flac24bit` · `hires` · `atmos` · `master`
 
 | 行为 | 说明 |
@@ -325,6 +327,7 @@ Windows 上也可以把插件文件夹拖到 `pack.cmd`，把文件夹或 ZIP �
 | 桌面歌词 | [SettingDesktopLyric.vue](./src/renderer/views/Setting/components/SettingDesktopLyric.vue)、[App.vue](./src/renderer-lyric/App.vue) |
 | 插件商店与官方插件 | [安装管理](./src/main/modules/optionalPlugins/manager.ts)、[插件源码](./src/optional-plugins)、[构建与发布](./plugins/README.md) |
 | MusicFree 音源兼容 | [使用与兼容范围](./doc/musicfree-compatibility.md)、[统一自定义源导入管理](./src/renderer/views/Setting/components/UserApiModal.vue)、[隔离运行环境](./src/main/modules/musicFree) |
+| QMC2 流式解密 | [说明与边界](./doc/qmc-streaming.md)、[本地 Range 中继](./src/main/modules/qmc/relay.ts)、[QMC2 解密器](./src/main/modules/qmc/crypto.ts)、[自定义源适配](./src/renderer/core/useApp/useInitUserApi.ts) |
 
 <details>
 <summary><strong>开发者扩展音源加载器</strong></summary>

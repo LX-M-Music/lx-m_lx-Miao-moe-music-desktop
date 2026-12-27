@@ -2,6 +2,7 @@ import { userApis as defaultUserApis } from './config'
 import { STORE_NAMES } from '@common/constants'
 import getStore from '@main/utils/store'
 import zlib from 'node:zlib'
+import type { UpdateTarget } from '@common/userApiUpdates'
 
 let userApis: LX.UserApi.UserApiInfo[] | null
 let scripts = new Map<string, string>()
@@ -78,7 +79,7 @@ const matchInfo = (scriptInfo: string) => {
 
   return infos as Record<keyof typeof INFO_NAMES, string>
 }
-const parseScriptInfo = (script: string) => {
+export const parseScriptInfo = (script: string) => {
   const result = /^\/\*[\S|\s]+?\*\//.exec(script)
   if (!result) throw new Error('无效的自定义源文件')
 
@@ -115,7 +116,7 @@ const changeApis = async(change: (apis: LX.UserApi.UserApiInfoFull[]) => LX.User
   scripts = new Map(saved.map(api => [api.id, api.script]))
   userApis = saved.map(({ script, ...api }) => api)
 }
-export const importApi = async(scriptRaw: string): Promise<LX.UserApi.UserApiInfo> => {
+export const importApi = async(scriptRaw: string, target?: UpdateTarget): Promise<LX.UserApi.UserApiInfo> => {
   let scriptInfo = parseScriptInfo(scriptRaw)
   const script = await deflateScript(scriptRaw)
   const apiInfo = {
@@ -126,6 +127,14 @@ export const importApi = async(scriptRaw: string): Promise<LX.UserApi.UserApiInf
   await changeApis(apis => {
     const existing = apis.find(api => api.script === script)
     if (existing) throw new Error(`导入失败，脚本内容与已有的源「${existing.name}」相同`)
+    if (target) {
+      const matches = apis.filter(api => api.id === target.id)
+      const current = matches[0]
+      if (matches.length !== 1 || current.name !== apiInfo.name || current.version !== target.version || apiInfo.version !== target.nextVersion) throw new Error('更新目标已变化，请重新检查')
+      apiInfo.id = current.id
+      apiInfo.allowShowUpdateAlert = current.allowShowUpdateAlert
+      return apis.map(api => api === current ? { ...apiInfo, script } : api)
+    }
     return [...apis, { ...apiInfo, script }]
   })
   return apiInfo

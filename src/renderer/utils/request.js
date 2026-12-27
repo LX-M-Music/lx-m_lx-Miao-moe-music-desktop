@@ -11,7 +11,8 @@ import { probeAudioFileSize } from '@common/utils/audioFileSize'
 // import fs from 'fs'
 
 const proxyAgent = createProxyAgentPool()
-const getRequestAgent = url => proxyAgent(url, proxy.enable && proxy.host ? proxy : proxy.envProxy)
+const localRelayUrl = /^http:\/\/127\.0\.0\.1:\d+\/(?:musicfree|qmc)\//
+const getRequestAgent = url => localRelayUrl.test(url) ? undefined : proxyAgent(url, proxy.enable && proxy.host ? proxy : proxy.envProxy)
 
 export const getAudioFileSize = (url, signal) => probeAudioFileSize(url, signal, getRequestAgent)
 

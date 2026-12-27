@@ -25,6 +25,7 @@ const apply = (plugins: MusicFreePlugin[]) => {
   qualityList.value = qualities
   musicSdk.replaceMusicFreeSources(enabled.map(plugin => createMusicFreeSource(plugin, call)))
 }
+export { apply as applyMusicFreeUpdate }
 let initializing: Promise<void> | undefined
 export const initMusicFreeSources = async() => {
   initializing ??= rendererInvoke<MusicFreePlugin[]>(channels.list).then(plugins => { apply(plugins) }).catch(error => { initializing = undefined; throw error })

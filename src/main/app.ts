@@ -253,25 +253,30 @@ export const setUserDataPath = () => {
   // 未打包的开发运行使用独立数据目录，避免升级安装版数据库或抢占单例锁
   const userDataName = app.isPackaged ? APP_NAME : `${APP_NAME} Dev`
 
-  // windows平台下如果应用目录下存在 portable 文件夹则将数据存在此文件下
-  if (process.platform == 'win32') {
-    const executableDir = process.env.PORTABLE_EXECUTABLE_DIR ?? path.dirname(app.getPath('exe'))
-    const portablePath = path.join(executableDir, 'portable')
-    if (existsSync(portablePath)) {
-      assertNotLinked(portablePath)
-      app.setPath('appData', portablePath)
-      userDataPath = path.join(portablePath, 'userData')
-      mkdirSync(userDataPath, { recursive: true })
-      validateUserDataPath(userDataPath)
-      app.setPath('userData', userDataPath)
-    } else {
-      const appDataPath = app.getPath('appData')
-      userDataPath = path.join(appDataPath, userDataName)
-      legacyUserDataPath = app.isPackaged ? path.join(appDataPath, legacyUserDataName) : null
-      mkdirSync(userDataPath, { recursive: true })
-      validateUserDataPath(userDataPath, legacyUserDataPath)
-      app.setPath('userData', userDataPath)
+  // 单文件版实际运行在解压目录，数据必须跟随外层启动器；安装版和未打包目录
+  // 仅在程序旁已有 portable 目录时才启用便携模式。
+  let portablePath: string | null = null
+  if (process.platform == 'win32' && app.isPackaged) {
+    const portableExecutableDir = process.env.PORTABLE_EXECUTABLE_DIR
+    const candidatePath = path.join(portableExecutableDir ?? path.dirname(app.getPath('exe')), 'portable')
+    if (portableExecutableDir != null || existsSync(candidatePath)) portablePath = candidatePath
+  }
+  if (portablePath != null) {
+    assertNotLinked(portablePath)
+    userDataPath = path.join(portablePath, 'userData')
+    mkdirSync(userDataPath, { recursive: true })
+    validateUserDataPath(userDataPath)
+    app.setPath('appData', portablePath)
+    app.setPath('userData', userDataPath)
+    app.setPath('sessionData', userDataPath)
+    for (const name of ['logs', 'crashDumps', 'temp', 'downloads'] as const) {
+      const dir = path.join(name === 'logs' ? userDataPath : portablePath, name)
+      assertNotLinked(dir)
+      mkdirSync(dir, { recursive: true })
+      app.setPath(name, dir)
     }
+    process.env.TEMP = process.env.TMP = app.getPath('temp')
+    defaultSetting['download.savePath'] = app.getPath('downloads')
   } else {
     const appDataPath = app.getPath('appData')
     userDataPath = path.join(appDataPath, userDataName)

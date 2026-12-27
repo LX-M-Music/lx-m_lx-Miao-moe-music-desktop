@@ -1,6 +1,9 @@
 import { httpFetch } from '../../request'
 import { decodeName, formatPlayTime, sizeFormate, dateFormat, formatPlayCount } from '../../index'
 import { formatSingerName } from '../utils'
+import { playlistDescription } from '../../playlistDescription'
+
+const decodeDescription = text => playlistDescription(decodeName(playlistDescription(text)))
 
 export default {
   _requestObj_tags: null,
@@ -137,7 +140,7 @@ export default {
         time: Playlist.basic.modify_time ? dateFormat(Playlist.basic.modify_time * 1000, 'Y-M-D') : '',
         img: Playlist.basic.cover.medium_url || Playlist.basic.cover.default_url,
         total: Playlist.basic.song_cnt,
-        desc: decodeName(Playlist.basic.desc).replace(/<br>/g, '\n'),
+        desc: decodeDescription(Playlist.basic.desc),
         source: 'tx',
       })),
       total: feed.FromLimit,
@@ -176,7 +179,7 @@ export default {
         // time: basic.publish_time,
         img: basic.cover.medium_url || basic.cover.default_url,
         // grade: basic.favorcnt / 10,
-        desc: decodeName(basic.desc).replace(/<br>/g, '\n'),
+        desc: decodeDescription(basic.desc),
         source: 'tx',
       })),
       total: content.total_cnt,
@@ -264,7 +267,7 @@ export default {
       info: {
         name: dirinfo.title,
         img: dirinfo.picurl,
-        desc: decodeName(dirinfo.desc ?? '').replace(/<br>/g, '\n'),
+        desc: decodeDescription(dirinfo.desc),
         author: dirinfo.host_nick,
         play_count: formatPlayCount(dirinfo.listennum),
       },
@@ -296,7 +299,7 @@ export default {
       info: {
         name: cdlist.dissname,
         img: cdlist.logo,
-        desc: decodeName(cdlist.desc).replace(/<br>/g, '\n'),
+        desc: decodeDescription(cdlist.desc),
         author: cdlist.nickname,
         play_count: formatPlayCount(cdlist.visitnum),
       },
@@ -391,7 +394,7 @@ export default {
               img: item.imgurl,
               // grade: item.favorcnt / 10,
               total: item.song_count,
-              desc: decodeName(decodeName(item.introduction)).replace(/<br>/g, '\n'),
+              desc: decodeDescription(decodeDescription(item.introduction)),
               source: 'tx',
             }
           }),

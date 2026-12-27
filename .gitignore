@@ -112,6 +112,7 @@ dist
 /plugins/developer-kit/SOURCE-FORMAT.md
 /plugins/developer-kit/THIRD-PARTY-LICENSES.txt
 *.tsbuildinfo
+.qmc-test-build/
 
 publish/assets
 

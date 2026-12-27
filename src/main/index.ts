@@ -35,8 +35,14 @@ const init = () => {
     })
 }
 
+try {
+  setUserDataPath()
+} catch (error) {
+  dialog.showErrorBox(APP_NAME, `无法初始化数据目录，请确认程序所在文件夹可写。\n${String(error)}`)
+  app.exit(1)
+  throw error
+}
 initGlobalData()
-setUserDataPath()
 initSingleInstanceHandle()
 applyElectronEnvParams()
 registerDeeplink(init)

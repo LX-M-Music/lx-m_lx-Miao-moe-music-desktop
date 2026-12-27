@@ -3,7 +3,7 @@ material-modal(:show="modelValue" bg-close teleport="#view" @close="handleClose"
   main.scroll(:class="$style.main" data-user-api-manager)
     h2 {{ $t('user_api__title') }}
     ul.scroll(v-if="apiList.length" :class="$style.content")
-      li(v-for="api in apiList" :key="api.id" :data-source-id="api.id" :data-musicfree-id="isMusicFreeSource(api.id) ? api.id : undefined" :class="[$style.listItem, {[$style.active]: appSetting['common.apiSource'] == api.id}]")
+      li(v-for="api in apiList" :key="api.id" :data-source-id="api.id" :data-musicfree-id="isMusicFreeSource(api.id) ? api.id : undefined" :class="[$style.listItem, {[$style.active]: enabledIds.includes(api.id)}]")
         div(:class="$style.listLeft")
           h3
             | {{ api.name }}
@@ -27,6 +27,7 @@ material-modal(:show="modelValue" bg-close teleport="#view" @close="handleClose"
             use(xlink:href="#icon-delete")
     div(v-else :class="$style.content")
       div(:class="$style.noitem") {{ $t('user_api__noitem') }}
+    UserApiUpdates(v-if="modelValue")
     div(:class="$style.note")
       p {{ $t('user_api__formats') }}
       p(:class="[$style.ruleLink]")
@@ -46,7 +47,7 @@ import { removeUserApi, showSelectDialog, setAllowShowUserApiUpdateAlert } from 
 import { readFileLimited } from '@common/utils/nodejs'
 import { isMusicFreeSource } from '@common/musicFree'
 import { openUrl } from '@common/utils/electron'
-import apiSourceInfo from '@renderer/utils/musicSdk/api-source-info'
+import { activeIds, platforms } from '@common/sourceRoutes'
 import { userApi } from '@renderer/store'
 import { appSetting, updateSetting } from '@renderer/store/setting'
 import { computed, ref, reactive, watch } from '@common/utils/vueTools'
@@ -54,10 +55,12 @@ import { importCustomSource } from '@renderer/core/customSourceImport'
 import { musicFreePlugins, initMusicFreeSources, removeMusicFree, configureMusicFree } from '@renderer/store/musicFree'
 
 import UserApiOnlineImportModal from './UserApiOnlineImportModal.vue'
+import UserApiUpdates from './UserApiUpdates.vue'
 
 export default {
   components: {
     UserApiOnlineImportModal,
+    UserApiUpdates,
   },
   props: {
     modelValue: {
@@ -86,6 +89,7 @@ export default {
     return {
       userApi,
       apiList,
+      enabledIds: computed(() => activeIds(appSetting)),
       appSetting,
       isShowOnlineImportModal,
       isMusicFreeSource,
@@ -151,10 +155,11 @@ export default {
     async handleRemove(api) {
       await this.run(async() => {
         if (isMusicFreeSource(api.id)) return removeMusicFree(api.id)
-        if (appSetting['common.apiSource'] == api.id) {
-          const backApi = apiSourceInfo.find(api => !api.disabled) ?? userApi.list.find(item => item.id !== api.id)
-          await updateSetting({ 'common.apiSource': backApi?.id ?? '' })
+        const reset = {}
+        for (const key of ['common.apiSource', ...platforms.map(id => `common.apiSource.${id}`)]) {
+          if (appSetting[key] === api.id) reset[key] = 'temp'
         }
+        if (Object.keys(reset).length) await updateSetting(reset)
         userApi.list = await removeUserApi([api.id])
       })
     },

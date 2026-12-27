@@ -5,6 +5,7 @@ import USER_API_RENDERER_EVENT_NAME from '../rendererEvent/name'
 import { createProxyAgentPool, requestWithDeadline } from '@common/utils/needleRequest'
 import { getRequestSignal, withRequestScope } from '@common/utils/requestContext'
 import { installConsoleRedaction } from '@common/sensitive'
+import { normalizeUserApiMusicUrlResponse } from '@common/userApiResponse'
 
 installConsoleRedaction()
 
@@ -96,14 +97,10 @@ const handleRequest = (context, { requestKey, data }) => {
       }
       switch (data.action) {
         case 'musicUrl':
-          if (typeof response != 'string' || response.length > 2048 || !/^https?:/.test(response)) throw new Error('failed')
           sendData.result = {
             source: data.source,
             action: data.action,
-            data: {
-              type: data.info.type,
-              url: response,
-            },
+            data: normalizeUserApiMusicUrlResponse(response, data.info.type),
           }
           break
         case 'lyric':

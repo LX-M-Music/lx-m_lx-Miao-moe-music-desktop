@@ -327,7 +327,9 @@ export default {
   box-sizing: border-box;
   position: relative;
   display: flex;
-  flex-flow: row nowrap;
+  flex: none;
+  flex-flow: row wrap;
+  align-items: center;
   padding-right: var(--panel-sidebar-rail, 0px);
   border-bottom: var(--color-list-header-border-bottom);
   &:hover {
@@ -338,19 +340,23 @@ export default {
 }
 .listsTitle {
   flex: auto;
+  max-width: 100%;
+  box-sizing: border-box;
   font-size: 12px;
   line-height: 38px;
   padding: 0 10px;
   .mixin-ellipsis-1();
 }
 .headerBtns {
-  flex: none;
+  flex: 1 1 auto;
+  min-width: 0;
   display: flex;
+  justify-content: flex-end;
 }
 .listsAdd {
-  // position: absolute;
-  // right: 0;
-  margin-top: 6px;
+  flex: 0 1 28px;
+  min-width: 0;
+  padding: 0;
   background: none;
   height: 30px;
   border: none;
@@ -361,6 +367,7 @@ export default {
   transition: opacity @transition-normal;
   color: var(--color-button-font);
   svg {
+    max-width: 100%;
     vertical-align: bottom;
   }
   &:active {

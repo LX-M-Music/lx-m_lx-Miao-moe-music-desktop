@@ -1,8 +1,10 @@
 import { rendererSend, rendererInvoke, rendererOn, rendererOff } from '@common/rendererIpc'
+import { activeApi } from '@common/sourceRoutes'
 import { HOTKEY_RENDERER_EVENT_NAME, WIN_MAIN_RENDERER_EVENT_NAME, CMMON_EVENT_NAME } from '@common/ipcNames'
 import { markRaw } from '@common/utils/vueTools'
 import * as hotKeys from '@common/hotKey'
 import { APP_EVENT_NAMES, DATA_KEYS, DEFAULT_SETTING } from '@common/constants'
+import type { QmcStreamInput } from '@common/qmc'
 import { clearArtworkCache, getArtworkCacheSize } from './artworkStorage'
 import type { WindowState } from '@common/config'
 
@@ -174,6 +176,9 @@ export const sendUserApiRequest = async({ requestKey, data }: LX.UserApi.UserApi
     requestKey,
     data,
   })
+}
+export const createQmcStream = async(data: QmcStreamInput): Promise<string> => {
+  return rendererInvoke<QmcStreamInput, string>(WIN_MAIN_RENDERER_EVENT_NAME.create_qmc_stream, data)
 }
 export const userApiRequestCancel = (requestKey: LX.UserApi.UserApiRequestCancelParams) => {
   rendererSend(WIN_MAIN_RENDERER_EVENT_NAME.request_user_api_cancel, requestKey)
@@ -735,8 +740,11 @@ export const getThemes = async() => {
  * @returns
  */
 export const getMusicUrl = async(musicInfo: LX.Music.MusicInfo, type: LX.Quality): Promise<string> => {
-  return rendererInvoke<string, string>(WIN_MAIN_RENDERER_EVENT_NAME.get_music_url, `${musicInfo.id}_${type}`)
+  return rendererInvoke<string, string>(WIN_MAIN_RENDERER_EVENT_NAME.get_music_url, musicUrlCacheKey(musicInfo, type))
 }
+
+const musicUrlCacheKey = (musicInfo: LX.Music.MusicInfo, type: LX.Quality) =>
+  `${activeApi(window.lxData.appSetting, musicInfo.source)}_${musicInfo.id}_${type}`
 
 /**
  * 缓存歌曲URL
@@ -746,7 +754,7 @@ export const getMusicUrl = async(musicInfo: LX.Music.MusicInfo, type: LX.Quality
  */
 export const saveMusicUrl = async(musicInfo: LX.Music.MusicInfo, type: LX.Quality, url: string) => {
   await rendererInvoke<LX.Music.MusicUrlInfo>(WIN_MAIN_RENDERER_EVENT_NAME.save_music_url, {
-    id: `${musicInfo.id}_${type}`,
+    id: musicUrlCacheKey(musicInfo, type),
     url,
   })
 }
@@ -756,7 +764,7 @@ export const saveMusicUrl = async(musicInfo: LX.Music.MusicInfo, type: LX.Qualit
  * @param type URL音质
  */
 export const removeMusicUrl = async(musicInfo: LX.Music.MusicInfo, type: LX.Quality) => {
-  await rendererInvoke<string>(WIN_MAIN_RENDERER_EVENT_NAME.remove_music_url, `${musicInfo.id}_${type}`)
+  await rendererInvoke<string>(WIN_MAIN_RENDERER_EVENT_NAME.remove_music_url, musicUrlCacheKey(musicInfo, type))
 }
 /**
  * 清理所有缓存的歌曲URL

@@ -1,5 +1,7 @@
 import apiSourceInfo from './api-source-info'
-import { apiSource, userApi } from '@renderer/store'
+import { userApi } from '@renderer/store'
+import { appSetting } from '@renderer/store/setting'
+import { activeApi } from '@common/sourceRoutes'
 // import api_temp_kw from './kw/api-temp'
 // // import api_test_bd from './bd/api-test'
 // import api_test_tx from './tx/api-test'
@@ -28,11 +30,10 @@ for (const api of apiSourceInfo) {
   }
 }
 
-const getAPI = source => apiList[`${apiSource.value}_api_${source}`]
-
 const apis = source => {
-  if (/^user_api/.test(apiSource.value)) return userApi.apis[source]
-  let api = getAPI(source)
+  const id = activeApi(appSetting, source)
+  if (id.startsWith('user_api_')) return userApi.apis[source]
+  const api = apiList[`${id}_api_${source}`]
   if (api) return api
   throw new Error('Api is not found')
 }

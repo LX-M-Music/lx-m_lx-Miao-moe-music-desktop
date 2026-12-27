@@ -20,7 +20,7 @@ const deviceSettings = new Set([
 export const portableSettings = (settings: Partial<LX.AppSetting>): Partial<LX.AppSetting> => {
   const result: Partial<LX.AppSetting> = {}
   for (const key of Object.keys(defaultSetting) as Array<keyof LX.AppSetting>) {
-    if (deviceSettings.has(key) || /^(sync|cookie|network|openAPI)\./.test(key)) continue
+    if (deviceSettings.has(key) || /^(sync|cookie|network|openAPI|plugin|common\.apiSource|common\.accountFirst)\./.test(key)) continue
     const value = settings[key]
     if (value === undefined) continue
     const initial = defaultSetting[key]
@@ -121,7 +121,7 @@ const validDownloads = (value: unknown, completed: boolean): value is LX.Downloa
     const meta = task.metadata
     if (!isRecord(meta) || !validMusic(meta.musicInfo, true) || !QUALITYS.some(quality => quality == meta.quality)) return false
     // eslint-disable-next-line no-control-regex -- Download names must be plain filenames without control characters.
-    if (!['mp3', 'flac', 'wav', 'ape'].includes(String(meta.ext)) || typeof meta.fileName != 'string' || !meta.fileName || /[/\\\x00-\x1f]/.test(meta.fileName) || meta.fileName == '.' || meta.fileName == '..') return false
+    if (!['mp3', 'flac', 'wav', 'ape', 'ogg', 'aac', 'm4a'].includes(String(meta.ext)) || typeof meta.fileName != 'string' || !meta.fileName || /[/\\\x00-\x1f]/.test(meta.fileName) || meta.fileName == '.' || meta.fileName == '..') return false
     ids.add(task.id)
     return true
   })

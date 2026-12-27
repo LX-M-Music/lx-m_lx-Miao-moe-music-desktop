@@ -5,6 +5,7 @@
  */
 import { httpFetch } from '../../request'
 import { getCookie } from '../../cookieManager'
+import { playlistCards } from './playlistCards'
 
 export default {
   limit: 30,
@@ -31,23 +32,5 @@ export default {
       }
     })
   },
-  filterList(listData, list = [], ids = new Set()) {
-    for (const item of listData) {
-      if (item.contents) this.filterList(item.contents, list, ids)
-      else if (item.logEvent?.resourceId && !ids.has(item.logEvent.resourceId)) {
-        ids.add(item.logEvent.resourceId)
-        list.push({
-          id: String(item.logEvent.resourceId),
-          name: item.txt ?? '',
-          img: item.img ?? '',
-          author: '',
-          play_count: '',
-          total: '',
-          desc: item.txt2 ?? '',
-          source: 'mg',
-        })
-      }
-    }
-    return list
-  },
+  filterList: playlistCards,
 }

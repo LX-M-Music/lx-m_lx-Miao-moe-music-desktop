@@ -83,7 +83,12 @@ export const initHomeFeed = async() => {
       if (data?.sources) {
         for (const [source, feed] of Object.entries(data.sources)) {
           if (feed && feedSources.includes(source as LX.OnlineSource)) {
-            feeds[source as LX.OnlineSource] = { ...emptyFeed(), ...feed }
+            const cached = { ...emptyFeed(), ...feed }
+            // 旧版咪咕缓存把栏目标题当作歌单，缺少资源类型，不能继续展示。
+            if (source === 'mg') {
+              cached.playlists = cached.playlists.filter(item => 'resType' in item && item.resType === '2021')
+            }
+            feeds[source as LX.OnlineSource] = cached
           }
         }
       }
@@ -111,7 +116,15 @@ const fetchFeedParts = async(source: LX.OnlineSource, prev: SourceFeedState | un
   // 并行拉取四个板块，单项失败时回落到上一次缓存（无缓存则留空），不阻塞其他板块
   const [playlists, hotWords, boards, favorites] = await Promise.all([
     sdk?.recommend?.getRecommendList(1, PLAYLIST_LIMIT)
-      .then((result: { list: HomePlaylistItem[] }) => result.list ?? [])
+      .then((result: { list: HomePlaylistItem[] }) => {
+        const list = (result.list ?? []).slice(0, PLAYLIST_LIMIT)
+        // 不等收藏、榜单及其后续的热门歌曲请求，优先呈现歌单。
+        if (list.length) {
+          feeds[source] = { ...(prev ?? emptyFeed()), playlists: list, playlistsAt: Date.now(), playlistsOffline: false }
+          feedError[source] = false
+        }
+        return list
+      })
       .catch(() => null),
     sdk?.hotSearch?.getList()
       .then((result: { source: string, list: string[] }) => result.list.slice(0, HOT_WORDS_LIMIT))

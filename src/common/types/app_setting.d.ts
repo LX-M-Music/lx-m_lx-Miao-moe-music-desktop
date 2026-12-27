@@ -35,6 +35,17 @@ declare global {
        * api id
        */
       'common.apiSource': string
+      'common.apiSource.wy': string
+      'common.apiSource.tx': string
+      'common.apiSource.kg': string
+      'common.apiSource.kw': string
+      'common.apiSource.mg': string
+      'common.apiSource.local': string
+      'common.accountFirst.wy': boolean
+      'common.accountFirst.tx': boolean
+      'common.accountFirst.kg': boolean
+      'common.accountFirst.kw': boolean
+      'common.accountFirst.mg': boolean
 
       /**
        * 音源名称类型，原名、别名

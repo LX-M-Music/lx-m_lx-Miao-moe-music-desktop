@@ -1,4 +1,9 @@
-const QUALITY_ORDER = ['128k', '192k', '320k', 'flac', 'flac24bit', 'hires', 'atmos', 'atmos_plus', 'master']
+const QUALITY_ORDER = ['128k', '192k', '320k', 'ape', 'wav', 'flac', 'flac24bit', 'hires', 'atmos', 'atmos_plus', 'master']
+// A source's capabilities are not a guarantee that a particular track offers every tier.
+export const getUnconfirmedQualities = (declared, options) => {
+  const visible = new Set(options.map(item => item.type))
+  return QUALITY_ORDER.filter(type => declared.includes(type) && !visible.has(type))
+}
 const EXTRA_QUALITYS = new Set(['hires', 'atmos', 'atmos_plus', 'master'])
 export const isExtraDownloadQuality = type => EXTRA_QUALITYS.has(type)
 const HIGH_QUALITYS = new Set(['flac24bit', ...EXTRA_QUALITYS])
@@ -50,14 +55,13 @@ export const getDownloadQualityOptions = (musicInfo, sourceQualityList) => {
     if (!previous || (!previous.size && item.size)) options.set(quality.type, item)
   }
 
-  // 详情接口补全过的歌曲只展示真实存在的档位，没有的档位隐藏。
-  if (musicInfo.meta?._full) {
-    for (const type of sourceQualityList) {
-      if (!EXTRA_QUALITYS.has(type) || options.has(type)) continue
-      const detail = musicInfo.meta?._qualitys?.[type]
-      if (detail) options.set(type, { type, size: detail.size || null })
-    }
-  } else if (songQualitys.some(quality => quality.type == 'flac24bit')) {
+  // 部分列表只在按档位索引的字段中返回详细音质，数组仍是精简版。
+  for (const type of supported) {
+    if (!QUALITY_ORDER.includes(type) || options.has(type)) continue
+    const detail = musicInfo.meta?._qualitys?.[type]
+    if (detail) options.set(type, { type, size: detail.size || null })
+  }
+  if (!musicInfo.meta?._full && songQualitys.some(quality => quality.type == 'flac24bit')) {
     // 未补全时沿用旧规则：有 24bit 标记就展示音源声明的高档位。
     for (const type of sourceQualityList) {
       if (!EXTRA_QUALITYS.has(type) || options.has(type)) continue

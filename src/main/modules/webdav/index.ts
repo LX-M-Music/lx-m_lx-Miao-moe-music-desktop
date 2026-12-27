@@ -12,8 +12,15 @@ import { WebDAVError } from './errors'
 import { errorForTransport, getErrorInfo } from '@common/utils/errorMessage'
 import { retainPrivatePlaylists, sharedPlaylistData } from '@common/privatePlaylists'
 import { buildMobilePlaylists, parseMobilePlaylists } from './mobilePlaylists'
+import { transferPrivate } from './privateTransfer'
 
 const state = { busy: false }
+// No result history, cache, automatic retry by the scheduler or exception logging.
+export const runPrivateWebDAV = async(action: LX.WebDAV.PrivateAction): Promise<LX.WebDAV.PrivateResult> => {
+  if (state.busy) return { status: 'busy' }
+  state.busy = true
+  try { return await transferPrivate(action) } catch { return { status: 'failed' } } finally { state.busy = false }
+}
 interface Restored { dislike?: string, hashes?: Partial<Record<LX.WebDAV.Section, string>> }
 // One bounded remote document. A 304 reuses its parsed data as well as its body.
 let cached: { identity: string, file: RemoteFile, snapshot: LX.WebDAV.Snapshot, normalized: LX.WebDAV.Data, validated: Set<LX.WebDAV.Section>, hashes: Partial<Record<LX.WebDAV.Section, string>> } | undefined

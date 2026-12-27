@@ -3,6 +3,7 @@ import { nextTick, onBeforeUnmount, ref, watch } from '@common/utils/vueTools'
 import { appSetting } from '@renderer/store/setting'
 
 export const listLoadingKey: InjectionKey<{ hold: (kind?: 'content' | 'cover') => () => void }> = Symbol('list-loading')
+const COVER_WAIT_MS = 400
 
 // Rows and covers register while the content is mounted but hidden. Once shown,
 // scrolling can load more rows without hiding the whole list again.
@@ -13,6 +14,13 @@ export default (sources: WatchSource[], isLoading: () => boolean, isImmediate = 
   const pendingCovers = new Set<symbol>()
   let revision = 0
   let frame = 0
+  let coverTimer: number | undefined
+  let coverWaitExpired = false
+  const waitForCovers = () => appSetting['list.loadingMode'] === 'together' && !coverWaitExpired
+  const clearCoverTimer = () => {
+    window.clearTimeout(coverTimer)
+    coverTimer = undefined
+  }
   let disposed = false
   let finishParent: (() => void) | undefined
 
@@ -25,7 +33,14 @@ export default (sources: WatchSource[], isLoading: () => boolean, isImmediate = 
       return
     }
     if (isLoading() || pending.size) return
-    if (appSetting['list.loadingMode'] !== 'progressive' && pendingCovers.size) return
+    // Limit only the wait for artwork, never the request or virtual rows themselves.
+    if (waitForCovers() && pendingCovers.size) {
+      coverTimer ??= window.setTimeout(() => {
+        coverWaitExpired = true
+        check()
+      }, COVER_WAIT_MS)
+      return
+    }
     void nextTick(() => {
       if (disposed || current !== revision) return
       // Allow layout and IntersectionObserver to start visible lazy covers.
@@ -44,19 +59,22 @@ export default (sources: WatchSource[], isLoading: () => boolean, isImmediate = 
       const token = Symbol('list-resource')
       const resources = kind === 'cover' ? pendingCovers : pending
       resources.add(token)
-      check()
+      if (kind !== 'cover' || waitForCovers()) check()
       return () => {
-        if (resources.delete(token)) check()
+        if (resources.delete(token) && (kind !== 'cover' || waitForCovers())) check()
       }
     },
   })
   watch(ready, value => {
     if (value) {
+      clearCoverTimer()
       finishParent?.()
       finishParent = undefined
     } else finishParent ??= parent?.hold()
   }, { immediate: true, flush: 'sync' })
   watch(sources, () => {
+    clearCoverTimer()
+    coverWaitExpired = false
     ready.value = false
     check()
   }, { immediate: true, flush: 'sync' })
@@ -64,6 +82,7 @@ export default (sources: WatchSource[], isLoading: () => boolean, isImmediate = 
   watch(() => appSetting['list.loadingMode'], check, { flush: 'sync' })
   onBeforeUnmount(() => {
     disposed = true
+    clearCoverTimer()
     revision++
     cancelAnimationFrame(frame)
     pending.clear()

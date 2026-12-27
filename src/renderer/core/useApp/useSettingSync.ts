@@ -4,6 +4,7 @@ import { appSetting } from '@renderer/store/setting'
 import { sendSyncAction } from '@renderer/utils/ipc'
 import { setLanguage } from '@root/lang'
 import { setUserApi } from '../apiSource'
+import { routeKey } from '@common/sourceRoutes'
 import { applyAppFont } from '@renderer/utils/fonts'
 // import { applyTheme, getThemes } from '@renderer/store/utils'
 
@@ -15,8 +16,8 @@ export default () => {
     window.setLang(id)
   })
 
-  watch(() => appSetting['common.apiSource'], apiSource => {
-    void setUserApi(apiSource)
+  watch(() => routeKey(appSetting), () => {
+    void setUserApi().catch(console.error)
   })
 
   watch(() => [appSetting['common.font'], appSetting['common.langId']], () => {

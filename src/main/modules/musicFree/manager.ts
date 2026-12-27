@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import { isMusicFreeSource, type MusicFreePlugin, type MusicFreeRecord } from '@common/musicFree'
 import { sourceError } from '../sourcePlugins/network'
+import type { UpdateTarget } from '@common/userApiUpdates'
 
 export interface PluginStore {
   get: <T>(key: string) => T
@@ -31,13 +32,14 @@ export class MusicFreeManager {
     return record
   }
 
-  async import(script: string, inspect: Inspect, sourceUrl?: string): Promise<MusicFreePlugin> {
+  async import(script: string, inspect: Inspect, sourceUrl?: string, target?: UpdateTarget): Promise<MusicFreePlugin> {
     if (typeof script !== 'string' || !script.trim() || Buffer.byteLength(script) > 2 * 1024 * 1024) throw sourceError('MUSICFREE_SCRIPT_INVALID', 'MusicFree 插件应为不超过 2 MiB 的 JavaScript 文件')
     const metadata = await inspect(script.replace(/^\uFEFF/, ''), {})
     const id = `musicfree_${createHash('sha256').update(metadata.name).digest('hex').slice(0, 24)}` as const
     return this.exclusive(async() => {
       const records = this.records()
       const previous = records.find(item => item.id === id)
+      if (target && (id !== target.id || previous?.name !== metadata.name || previous.version !== target.version || metadata.version !== target.nextVersion || records.filter(item => item.id === id).length !== 1)) throw sourceError('MUSICFREE_CHANGED', '插件身份或版本不符，未安装')
       if (!previous && records.length >= 40) throw sourceError('MUSICFREE_PLUGIN_LIMIT', '最多导入 40 个 MusicFree 音源')
       const record: MusicFreeRecord = { ...metadata, id, script: script.replace(/^\uFEFF/, ''), enabled: previous?.enabled ?? true, variables: previous?.variables ?? {}, ...(sourceUrl ? { sourceUrl } : {}) }
       await this.store.set('plugins', [...records.filter(item => item.id !== id), record])

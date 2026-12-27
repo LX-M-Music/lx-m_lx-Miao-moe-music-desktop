@@ -1,35 +1,38 @@
 // 窗口控制按钮共享样式（主窗口侧栏 / 工具栏 / 播放详情标题栏通用）
 //
 // 两种风格：
-// - default：中性灰圆点，图标常亮（无"纯色无图标"态），悬停时圆点加深、矩形底色高亮（Windows 风格）
+// - default：高对比度图标，使用独立底色以适应专辑封面背景。
 // - traffic：红绿灯。任何状态下圆点均为彩色（无灰色）；
 //     · 图标自动隐藏（默认）：未悬停仅纯色圆点，鼠标移入按钮组后显示最小化/关闭等图标（macOS 原生形式）
 //     · 图标常亮：图标始终显示
 //   悬停时仅圆点变色，不出现矩形底色。
 .right-window-controls() {
-  > button {
+  &:not(.traffic) > button {
+    color: #fff;
     &::before {
       content: '';
       position: absolute;
-      width: 16px;
-      height: 16px;
-      border-radius: 50%;
-      background-color: var(--color-450);
+      width: 34px;
+      height: 24px;
+      border-radius: 6px;
+      background-color: rgba(14, 17, 24, .64);
+      box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .16);
       transition: background-color .2s ease-in-out;
     }
     > svg {
       position: relative;
-      width: 12px;
-      height: 12px;
-      // default 风格：图标常亮（没有纯色态）
+      width: 18px;
+      height: 18px;
+      color: inherit;
       opacity: 1;
-      transition: opacity .2s ease-in-out;
     }
-    &.hover::before {
-      background-color: var(--color-500);
+    &.hover, &:focus-visible {
+      background: none;
+      &::before { background-color: #303744; }
+      &.close::before { background-color: #c42b39; }
     }
-    &.close.hover::before {
-      background-color: #e5776f;
+    &:focus-visible::before {
+      outline: 2px solid currentColor;
     }
   }
 
@@ -39,6 +42,12 @@
     background: none;
 
     &::before {
+      content: '';
+      position: absolute;
+      width: 16px;
+      height: 16px;
+      border-radius: 50%;
+      transition: background-color .2s ease-in-out;
       background-color: #ff5f57; // 兜底：未匹配到具体类名的按钮（如隐藏/全屏退出）不出现灰点
     }
     &.hover {
@@ -65,6 +74,10 @@
 
     // 图标自动隐藏：悬停按钮组（或键盘聚焦）时显示
     > svg {
+      position: relative;
+      width: 12px;
+      height: 12px;
+      transition: opacity .2s ease-in-out;
       opacity: 0;
     }
   }

@@ -8,6 +8,7 @@ import { sourceError } from '../sourcePlugins/network'
 import { requestMusicFree, musicFreeUrl } from './network'
 import { createMusicFreeMedia } from './media'
 import { MusicFreeManager } from './manager'
+import { registerSourceUpdates } from '../userApi/updates'
 import { protectedMusicFreeStore } from './store'
 import { callMusicFreeRuntime, createMusicFreeRuntime, MUSIC_FREE_SANDBOX_URL, type MusicFreeRuntime } from './runtime'
 
@@ -62,6 +63,13 @@ export default () => {
     const runtime = await createMusicFreeRuntime(owner, script, variables, register)
     try { return runtime.metadata } finally { runtime.dispose() }
   }
+  registerSourceUpdates({
+    list: () => getManager().list(),
+    install: async(owner, script, url, target) => {
+      await getManager().import(script, inspect(owner), url, target)
+      invalidate(target.id)
+    },
+  })
   mainHandle(channels.list, async() => getManager().list())
   mainHandle<{ script?: string, url?: string }, MusicFreeImportResult>(channels.import, async({ event, params }) => {
     const imported: string[] = []

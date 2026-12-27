@@ -240,6 +240,7 @@ export default {
   }
   p {
     .mixin-ellipsis(3);
+    white-space: pre-line;
     font-size: 12px;
     line-height: 1.2;
     color: var(--color-font-label);

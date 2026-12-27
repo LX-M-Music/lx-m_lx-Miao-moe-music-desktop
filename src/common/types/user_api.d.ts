@@ -44,6 +44,18 @@ declare namespace LX {
       requestKey: string
       data: any
     }
+
+    interface MusicUrlData {
+      type: LX.Quality
+      url: string
+      ekey?: string
+      format?: string
+      extra?: {
+        quality?: LX.Quality
+      }
+      quality?: LX.Quality
+    }
+
     type UserApiRequestCancelParams = string
     type UserApiSetApiParams = string
 

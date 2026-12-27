@@ -1,6 +1,7 @@
 import { importUserApi } from '@renderer/utils/ipc'
 import { userApi } from '@renderer/store'
 import { importMusicFree } from '@renderer/store/musicFree'
+import { rememberUpdateUrl } from './userApiUpdates'
 
 export interface CustomSourceImportResult {
   imported: string[]
@@ -25,6 +26,7 @@ export const importCustomSource = async(input: { script: string, url?: string })
   }
   if (userApi.list.length >= MAX_LX_SOURCES) throw new Error(`SOURCE_IMPORT_LIMIT: 最多导入 ${MAX_LX_SOURCES} 个 LX 自定义源`)
   const { apiList, apiInfo } = await importUserApi(script)
+  if (input.url) rememberUpdateUrl(apiInfo.id, input.url)
   userApi.list = apiList
   return { imported: [apiInfo.name], errors: [] }
 }

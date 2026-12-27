@@ -1,4 +1,5 @@
 import { apiSource, qualityList } from '@renderer/store'
+import { isAccountFirst } from '@common/sourceRoutes'
 import { assertApiSupport } from '@renderer/store/utils'
 import musicSdk from '@renderer/utils/musicSdk'
 import { getMusicCoverUrl } from '@renderer/utils/musicCover'
@@ -14,12 +15,17 @@ import { requestMsg } from '@renderer/utils/message'
 import { apis } from '@renderer/utils/musicSdk/api-source'
 import { awaitRequest, shareRequest, throwIfRequestCancelled } from '@renderer/utils/requestContext'
 import { createRequestCache } from '@renderer/utils/musicSdk/requestCache'
-import { isMusicFreeSource, MUSIC_FREE_QUALITIES } from '@common/musicFree'
+import { isMusicFreeMediaUrl, isMusicFreeSource, MUSIC_FREE_QUALITIES } from '@common/musicFree'
+import { isQmcStreamUrl } from '@common/qmc'
 
 
 const otherSourceCache = createRequestCache(60000, 20)
 export const clearOtherSourceMemoryCache = () => { otherSourceCache.clear() }
 export const existTimeExp = /\[\d{1,2}:.*\d{1,4}\]/
+
+export const isEphemeralMusicUrl = (url: string | null | undefined): boolean => {
+  return typeof url === 'string' && (isMusicFreeMediaUrl(url) || isQmcStreamUrl(url))
+}
 
 export const getOtherSource = async(musicInfo: LX.Music.MusicInfo | LX.Download.ListItem, isRefresh = false, excludeSources: LX.OnlineSource[] = []): Promise<LX.Music.MusicInfoOnline[]> => {
   const info = 'progress' in musicInfo ? musicInfo.metadata.musicInfo : musicInfo
@@ -240,7 +246,11 @@ const requestOnlineMusicUrl = async(musicInfo: LX.Music.MusicInfoOnline, quality
 
 // Relay URLs and MusicFree signed URLs are session-bound. Resolve them again
 // instead of persisting a dead loopback URL across application restarts.
-const getCachedOnlineUrl = async(musicInfo: LX.Music.MusicInfoOnline, quality: LX.Quality) => isMusicFreeSource(musicInfo.source) ? null : getStoreMusicUrl(musicInfo, quality)
+const getCachedOnlineUrl = async(musicInfo: LX.Music.MusicInfoOnline, quality: LX.Quality) => {
+  if (isMusicFreeSource(musicInfo.source)) return null
+  const url = await getStoreMusicUrl(musicInfo, quality)
+  return url && !isEphemeralMusicUrl(url) ? url : null
+}
 
 export const getMaxQuality = (musicInfo: LX.Music.MusicInfoOnline, sourceQualityList: readonly string[]): LX.Quality => {
   // 详情接口补全后，_qualitys 会带上这首歌真实存在的 master/atmos 档位
@@ -278,6 +288,8 @@ export const getOnlineOtherSourceMusicUrl = async({ musicInfos, quality, onToggl
   let lastErr: any = null
   // eslint-disable-next-line no-cond-assign
   while (musicInfo = (musicInfos.shift()!)) {
+    if (origin && isAccountFirst(appSetting, origin.source)) throw new Error(window.i18n.t('setting__source_account_note'))
+    if (isAccountFirst(appSetting, musicInfo.source)) continue
     if (retryedSource.includes(musicInfo.source)) continue
     retryedSource.push(musicInfo.source)
     if (!assertApiSupport(musicInfo.source)) continue
@@ -332,6 +344,7 @@ export const handleGetOnlineMusicUrl = async({ musicInfo, quality, onToggleSourc
   quality: LX.Quality
   isFromCache: boolean
 }> => {
+  if (isAccountFirst(appSetting, musicInfo.source)) throw new Error(window.i18n.t('setting__source_account_note'))
   if (!isMusicFreeSource(musicInfo.source) && !await window.lx.apiInitPromise[0]) throw new Error('source init failed')
 
   // 从目标音质开始逐级降级尝试，全部失败后才进入换源流程
@@ -359,6 +372,7 @@ export const handleGetOnlineMusicUrl = async({ musicInfo, quality, onToggleSourc
     }
   }
 
+  if (isAccountFirst(appSetting, musicInfo.source)) throw new Error(window.i18n.t('setting__source_account_note'))
   if (!allowToggleSource) throw lastErr
   onToggleSource()
   // eslint-disable-next-line @typescript-eslint/promise-function-async

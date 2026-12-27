@@ -1,5 +1,5 @@
 <template>
-  <img ref="element" :src="displaySrc || undefined" :loading="visible ? 'eager' : loading" decoding="async" data-cover-image @error="handleError">
+  <img ref="element" :src="displaySrc || undefined" :style="{ visibility: decoded ? undefined : 'hidden' }" :loading="visible ? 'eager' : loading" decoding="async" data-cover-image>
 </template>
 
 <script setup lang="ts">
@@ -21,6 +21,7 @@ const props = defineProps({
 const emit = defineEmits<(event: 'error', error: Event) => void>()
 const element = ref<HTMLImageElement | null>(null)
 const displaySrc = ref('')
+const decoded = ref(false)
 const visible = ref(props.loading !== 'lazy')
 const listLoading = inject(listLoadingKey, null)
 let observer: IntersectionObserver | undefined
@@ -49,6 +50,7 @@ const load = async() => {
   finish = undefined
   release?.()
   release = undefined
+  decoded.value = false
   displaySrc.value = ''
   if (!visible.value || (!props.src && !props.musicInfo)) return
   const done = listLoading?.hold('cover')
@@ -77,9 +79,10 @@ const load = async() => {
     release = cover.release
     displaySrc.value = cover.src
     await nextTick()
-    if (current !== generation) return
+    if (current !== generation || !element.value) return
     // Wait for the actual displayed element, including data/file URLs.
-    await element.value?.decode()
+    await element.value.decode()
+    if (current === generation) decoded.value = true
   } catch (error) {
     if (current === generation) {
       displaySrc.value = ''
@@ -107,7 +110,4 @@ onBeforeUnmount(() => {
   observer?.disconnect()
   release?.()
 })
-const handleError = () => {
-  if (displaySrc.value) showError({ code: 'IMAGE_DECODE_FAILED', message: window.i18n.t('error__image_decode') })
-}
 </script>

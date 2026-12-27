@@ -4,6 +4,7 @@ import { PLUGIN_IPC, isPluginId } from '@common/optionalPlugins'
 import { BACKUP_IPC } from '@common/backup'
 import { SOURCE_PLUGIN_IPC } from '@common/sourcePlugin'
 import { MUSIC_FREE_IPC, isMusicFreeSource } from '@common/musicFree'
+import { SOURCE_UPDATE_IPC } from '@common/userApiUpdates'
 
 type Role = 'main' | 'lyric' | 'mini' | 'userApi'
 type SenderEvent = Pick<Electron.IpcMainEvent, 'sender' | 'senderFrame'>
@@ -56,6 +57,8 @@ const optional = (check: Check): Check => v => v === undefined || check(v)
 const finite: Check = v => typeof v === 'number' && Number.isFinite(v)
 const known = new Set<string>([CMMON_EVENT_NAME, WIN_MAIN_RENDERER_EVENT_NAME, WIN_LYRIC_RENDERER_EVENT_NAME, WIN_MINI_PLAYER_RENDERER_EVENT_NAME, PLAYER_EVENT_NAME, DISLIKE_EVENT_NAME, HOTKEY_RENDERER_EVENT_NAME, PLUGIN_IPC, BACKUP_IPC].flatMap(group => Object.values(group)))
 const checks = new Map<string, Check>()
+known.add(SOURCE_UPDATE_IPC)
+checks.set(SOURCE_UPDATE_IPC, shape({ id: str, url: str, version: str, digest: optional(v => typeof v === 'string' && /^[a-f\d]{64}$/.test(v)) }))
 for (const name of [SOURCE_PLUGIN_IPC.load, SOURCE_PLUGIN_IPC.call, SOURCE_PLUGIN_IPC.cancel]) known.add(name)
 checks.set(SOURCE_PLUGIN_IPC.load, obj)
 checks.set(SOURCE_PLUGIN_IPC.call, shape({ id: str, callId: str, method: str, args: Array.isArray }))
@@ -80,12 +83,20 @@ add('winMain_', 'remove_user_api download_list_remove', strings)
 add('winMain_', 'download_list_update save_sound_effect_eq_preset save_sound_effect_convolution_preset', objects)
 add('winMain_', 'import_user_api', v => typeof v === 'string' && v.length <= 2 * 1024 * 1024)
 add('winMain_', 'cookie_login cookie_login_embedded cookie_login_embedded_cancel', oneOf('wy', 'tx', 'kg', 'kw', 'mg'))
-add('winMain_', 'webdav_action', oneOf('test', 'upload', 'download', 'sync'))
+add('winMain_', 'webdav_action', v => oneOf('test', 'upload', 'download', 'sync')(v) || (shape({
+  direction: oneOf('upload', 'download'), subject: oneOf('wy', 'tx', 'kg', 'kw', 'mg', 'lx', 'musicfree'), passphrase: str,
+})(v) && Object.keys(v).length === 3 && v.passphrase.length <= 256))
 add('winMain_', 'set_user_api', str)
 add('backup_', 'preview discard', str)
 checks.set('winMain_save_data', shape({ path: str }))
 checks.set('winMain_library_action', shape({ method: str, args: Array.isArray }))
 checks.set('winMain_request_user_api', shape({ requestKey: str, data: obj }))
+checks.set('winMain_create_qmc_stream', shape({
+  url: str,
+  ekey: v => typeof v === 'string' && v.length >= 32 && v.length <= 48 * 1024 && !v.includes('\0'),
+  format: str,
+  source: optional(str),
+}))
 checks.set('winMain_user_api_set_allow_update_alert', shape({ id: str, enable: bool }))
 const lyricHex: Check = v => typeof v === 'string' && v.length <= 512 * 1024 && /^(?:[a-f\d]{16})*$/i.test(v)
 checks.set('winMain_handle_tx_decode_lyric', shape({ lrc: lyricHex, tlrc: lyricHex, rlrc: lyricHex }))

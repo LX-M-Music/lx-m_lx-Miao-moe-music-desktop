@@ -1,155 +1,148 @@
 import { mainOn } from '@common/mainIpc'
-
+import { activeApi, activeIds } from '@common/sourceRoutes'
 import USER_API_RENDERER_EVENT_NAME from './name'
-import { createWindow, getProxy, openDevTools, sendEvent } from '../main'
+import { closeWindow, createWindow, getProxy, openDevTools, sendEvent, senderId } from '../main'
 import { getUserApis } from '../utils'
 import { sendShowUpdateAlert, sendStatusChange } from '@main/modules/winMain'
 
-let userApi: LX.UserApi.UserApiInfo
-let apiStatus: LX.UserApi.UserApiStatus = { status: true }
-const requestQueue = new Map()
-const timeouts = new Map<string, NodeJS.Timeout>()
-interface InitParams {
-  params: {
-    status: boolean
-    message: string
-    data: LX.UserApi.UserApiInfo
-  }
+interface Runtime {
+  api: LX.UserApi.UserApiInfo
+  status?: LX.UserApi.UserApiStatus
+  timeout?: NodeJS.Timeout
 }
-interface ResponseParams {
-  params: {
-    status: boolean
-    message: string
-    data: {
-      requestKey: string
-      result: any
-    }
-  }
+interface Pending {
+  owner: Runtime
+  resolve: (value: unknown) => void
+  reject: (error: Error) => void
+  timeout: NodeJS.Timeout
 }
-interface UpdateInfoParams {
-  params: {
-    data: {
-      log: string
-      updateUrl: string
-    }
+const runtimes = new Map<string, Runtime>()
+const requests = new Map<string, Pending>()
+
+const ownerOf = (event: Electron.IpcMainEvent) => {
+  const id = senderId(event.sender)
+  return id ? runtimes.get(id) : undefined
+}
+const finish = (key: string, req: Pending) => {
+  clearTimeout(req.timeout)
+  requests.delete(key)
+}
+const report = (runtime: Runtime, status: LX.UserApi.UserApiStatus) => {
+  clearTimeout(runtime.timeout)
+  runtime.status = status
+  sendStatusChange(status)
+}
+const dispose = (runtime: Runtime) => {
+  clearTimeout(runtime.timeout)
+  for (const [key, req] of requests) {
+    if (req.owner !== runtime) continue
+    finish(key, req)
+    req.reject(new Error('source changed'))
   }
+  closeWindow(runtime.api.id)
+}
+export const unloadApi = (id: string) => {
+  const runtime = runtimes.get(id)
+  if (!runtime) return
+  runtimes.delete(id)
+  dispose(runtime)
+}
+export const unloadAll = () => {
+  for (const id of runtimes.keys()) unloadApi(id)
+}
+const fail = (runtime: Runtime, message: string) => {
+  if (runtimes.get(runtime.api.id) !== runtime || runtime.status?.status === false) return
+  report(runtime, { apiInfo: runtime.api, status: false, message })
+  dispose(runtime)
 }
 
 export const init = () => {
-  const handleInit = ({ params: { status, message, data: apiInfo } }: InitParams) => {
-    // console.log('inited')
-    // if (!status) {
-    //   console.log('init failed:', message)
-    //   global.lx_event.userApi.status(status = { status: true, apiInfo: { ...userApi, sources: apiInfo.sources } })
-    //   return
-    // }
-    apiStatus = status
-      ? { status: true, apiInfo: { ...userApi, sources: apiInfo.sources } }
-      : { status: false, apiInfo: userApi, message }
-    sendStatusChange(apiStatus)
-  }
-  const handleResponse = ({ params: { status, data: { requestKey, result }, message } }: ResponseParams) => {
-    const request = requestQueue.get(requestKey)
-    if (!request) return
-    requestQueue.delete(requestKey)
-    clearRequestTimeout(requestKey)
-    if (status) {
-      request[0](result)
-    } else {
-      request[1](new Error(message))
+  // Only the registered WebContents identifies the provider, never script input.
+  mainOn<{ status: boolean, message?: string, data?: LX.UserApi.UserApiInfo }>(USER_API_RENDERER_EVENT_NAME.init, ({ event, params }) => {
+    const owner = ownerOf(event)
+    if (!owner || owner.status) return
+    if (!params.status || !params.data?.sources) {
+      fail(owner, params.message ?? 'source init failed')
+      return
     }
-  }
-  const handleOpenDevTools = () => {
-    openDevTools()
-  }
-  const handleShowUpdateAlert = ({ params: { data } }: UpdateInfoParams) => {
-    if (!userApi.allowShowUpdateAlert) return
-    sendShowUpdateAlert({
-      name: userApi.name,
-      description: userApi.description,
-      log: data.log,
-      updateUrl: data.updateUrl,
-    })
-  }
-  const handleGetProxy = () => {
-    sendEvent(USER_API_RENDERER_EVENT_NAME.proxyUpdate, getProxy())
-  }
-  mainOn(USER_API_RENDERER_EVENT_NAME.init, handleInit)
-  mainOn(USER_API_RENDERER_EVENT_NAME.response, handleResponse)
-  mainOn(USER_API_RENDERER_EVENT_NAME.openDevTools, handleOpenDevTools)
-  mainOn(USER_API_RENDERER_EVENT_NAME.showUpdateAlert, handleShowUpdateAlert)
-  mainOn(USER_API_RENDERER_EVENT_NAME.getProxy, handleGetProxy)
+    report(owner, { status: true, apiInfo: { ...owner.api, sources: params.data.sources } })
+  })
+  mainOn<{ status: boolean, message?: string, data: { requestKey: string, result: unknown } }>(USER_API_RENDERER_EVENT_NAME.response, ({ event, params }) => {
+    const key = params.data.requestKey
+    const req = requests.get(key)
+    if (!req || req.owner !== ownerOf(event)) return
+    finish(key, req)
+    if (params.status) req.resolve(params.data.result)
+    else req.reject(new Error(params.message))
+  })
+  mainOn(USER_API_RENDERER_EVENT_NAME.openDevTools, ({ event }) => {
+    const owner = ownerOf(event)
+    if (owner) openDevTools(owner.api.id)
+  })
+  mainOn<{ data: { log: string, updateUrl: string } }>(USER_API_RENDERER_EVENT_NAME.showUpdateAlert, ({ event, params }) => {
+    const api = ownerOf(event)?.api
+    if (api?.allowShowUpdateAlert) sendShowUpdateAlert({ name: api.name, description: api.description, log: params.data.log, updateUrl: params.data.updateUrl })
+  })
+  mainOn(USER_API_RENDERER_EVENT_NAME.getProxy, ({ event }) => {
+    const owner = ownerOf(event)
+    if (owner) sendEvent(owner.api.id, USER_API_RENDERER_EVENT_NAME.proxyUpdate, getProxy())
+  })
 }
 
-export const clearRequestTimeout = (requestKey: string) => {
-  const timeout = timeouts.get(requestKey)
-  if (timeout) {
-    clearTimeout(timeout)
-    timeouts.delete(requestKey)
-  }
-}
-
-export const loadApi = async(apiId: string) => {
-  if (!apiId) {
-    apiStatus = { status: false, message: 'api id is null' }
-    sendStatusChange(apiStatus)
+const loadApi = async(id: string) => {
+  const existing = runtimes.get(id)
+  if (existing) {
+    if (existing.status) sendStatusChange(existing.status)
     return
   }
-  const targetApi = getUserApis().find(api => api.id == apiId)
-  if (!targetApi) throw new Error('api not found')
-  userApi = targetApi
-  console.log('load api', userApi.name)
-  await createWindow(userApi)
-  // if (!userApi) return global.lx_event.userApi.status(status = { status: false, message: 'api script is not found' })
-  // if (!global.modules.userApiWindow) {
-  //   global.lx_event.userApi.status(status = { status: false, message: 'user api runtime is not defined' })
-  //   throw new Error('user api window is not defined')
-  // }
-
-  // // const path = require('path')
-  // // // eslint-disable-next-line no-undef
-  // // userApi.script = require('fs').readFileSync(join(process.env.NODE_ENV !== 'production' ? __userApi : __dirname, 'renderer/test-api.js')).toString()
-  // console.log('load api', userApi.name)
-  // mainSend(global.modules.userApiWindow, USER_API_RENDERER_EVENT_NAME.init, { userApi })
+  const api = getUserApis().find(item => item.id === id)
+  if (!api) {
+    sendStatusChange({ status: false, message: 'api not found', apiInfo: { id, name: id, description: '', allowShowUpdateAlert: false } })
+    return
+  }
+  const runtime: Runtime = { api }
+  runtimes.set(id, runtime)
+  runtime.timeout = setTimeout(() => { fail(runtime, 'source init timeout') }, 20000)
+  try {
+    await createWindow(api, () => { fail(runtime, 'source window closed') })
+  } catch (error) {
+    fail(runtime, String(error))
+  }
 }
 
-export const cancelRequest = (requestKey: string) => {
-  if (!requestQueue.has(requestKey)) return
-  const request = requestQueue.get(requestKey)
-  request[1](new Error('Cancel request'))
-  requestQueue.delete(requestKey)
-  clearRequestTimeout(requestKey)
-  sendEvent(USER_API_RENDERER_EVENT_NAME.cancelRequest, requestKey)
+// Serialize window lifecycle transitions, but initialize independent providers in parallel.
+let changing = Promise.resolve()
+export const setApi = async(mode: string) => {
+  changing = changing.catch(() => {}).then(async() => {
+    const ids = activeIds(global.lx.appSetting)
+    for (const id of runtimes.keys()) if (!ids.includes(id) || mode === 'reload') unloadApi(id)
+    await Promise.all(ids.map(loadApi))
+  })
+  await changing
 }
 
-export const request = async({ requestKey, data }: LX.UserApi.UserApiRequestParams): Promise<any> => await new Promise((resolve, reject) => {
-  if (!userApi) {
-    reject(new Error('user api is not load'))
-  }
+export const cancelRequest = (key: string) => {
+  const req = requests.get(key)
+  if (!req) return
+  finish(key, req)
+  req.reject(new Error('Cancel request'))
+  sendEvent(req.owner.api.id, USER_API_RENDERER_EVENT_NAME.cancelRequest, key)
+}
 
-  // const requestKey = `request__${Math.random().toString().substring(2)}`
-  const timeout = timeouts.get(requestKey)
-  if (timeout) {
-    clearTimeout(timeout)
-    timeouts.delete(requestKey)
-    cancelRequest(requestKey)
-  }
+export const request = async({ requestKey, data }: LX.UserApi.UserApiRequestParams): Promise<any> => {
+  const id = activeApi(global.lx.appSetting, data.source)
+  const owner = runtimes.get(id)
+  if (!owner?.status?.status || !owner.status.apiInfo?.sources?.[data.source as LX.Source]?.actions?.includes(data.action)) throw new Error('source unavailable')
+  if (requests.has(requestKey)) throw new Error('duplicate request')
+  return new Promise((resolve, reject) => {
+    const timeout = setTimeout(() => { cancelRequest(requestKey) }, 20000)
+    requests.set(requestKey, { owner, resolve, reject, timeout })
+    sendEvent(id, USER_API_RENDERER_EVENT_NAME.request, { requestKey, data })
+  })
+}
 
-  timeouts.set(requestKey, setTimeout(() => {
-    cancelRequest(requestKey)
-  }, 20000))
-
-  requestQueue.set(requestKey, [resolve, reject, data])
-  sendRequest({ requestKey, data })
-})
-
-export const getStatus = (): LX.UserApi.UserApiStatus => apiStatus
-
+export const getStatus = (): LX.UserApi.UserApiStatus => [...runtimes.values()].find(item => item.status?.status)?.status ?? { status: false }
 export const setAllowShowUpdateAlert = (id: string, enable: boolean) => {
-  if (!userApi || userApi.id != id) return
-  userApi.allowShowUpdateAlert = enable
-}
-
-export const sendRequest = (reqData: { requestKey: string, data: any }) => {
-  sendEvent(USER_API_RENDERER_EVENT_NAME.request, reqData)
+  const runtime = runtimes.get(id)
+  if (runtime) runtime.api.allowShowUpdateAlert = enable
 }
