@@ -1,6 +1,6 @@
 import { onBeforeUnmount, watch } from '@common/utils/vueTools'
 import { appSetting } from '@renderer/store/setting'
-import { initWebDAVStatus, runWebDAVAction, webdav } from '@renderer/store/webdav'
+import { initWebDAVStatus, runWebDAVAction, webdav, selectedSections } from '@renderer/store/webdav'
 
 export default () => {
   let timer: ReturnType<typeof setTimeout> | null = null
@@ -9,11 +9,11 @@ export default () => {
   const schedule = (delay = 10_000) => {
     if (timer) clearTimeout(timer)
     timer = null
-    if (!started || !appSetting['sync.webdav.enable'] || !appSetting['sync.webdav.autoSync'] || !appSetting['sync.webdav.url'].trim()) return
-    timer = setTimeout(async() => {
+    if (!started || !appSetting['sync.webdav.enable'] || !appSetting['sync.webdav.autoSync'] || !appSetting['sync.webdav.url'].trim() || !selectedSections().length) return
+    timer = setTimeout(() => {
       timer = null
-      if (!navigator.onLine || webdav.busy) schedule(interval())
-      else await runWebDAVAction('sync')
+      if (!navigator.onLine || webdav.busy) return schedule(interval())
+      return runWebDAVAction('sync')
     }, delay)
   }
   const unwatch = watch(() => Object.entries(appSetting).filter(([key]) => key.startsWith('sync.webdav.')).map(([, value]) => value), () => { schedule() })

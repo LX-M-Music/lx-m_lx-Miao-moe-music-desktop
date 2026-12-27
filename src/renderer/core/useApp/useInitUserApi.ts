@@ -2,13 +2,14 @@ import { formatError } from '@common/utils/errorMessage'
 import { showLoadError } from '@common/loadErrorNotice'
 import { onBeforeUnmount, watch } from '@common/utils/vueTools'
 import { useI18n } from '@renderer/plugins/i18n'
-import { onUserApiStatus, getUserApiList, sendUserApiRequest as sendUserApiRequestRemote, userApiRequestCancel, onShowUserApiUpdateAlert } from '@renderer/utils/ipc'
+import { onUserApiStatus, onUserApiListSynced, getUserApiList, sendUserApiRequest as sendUserApiRequestRemote, userApiRequestCancel, onShowUserApiUpdateAlert } from '@renderer/utils/ipc'
 import { openUrl } from '@common/utils/electron'
 import { qualityList, userApi } from '@renderer/store'
-import { appSetting } from '@renderer/store/setting'
+import { appSetting, updateSetting } from '@renderer/store/setting'
 import { dialog } from '@renderer/plugins/Dialog'
-import { setUserApi } from '@renderer/core/apiSource'
+import { setUserApi, getLxSourceFallback } from '@renderer/core/apiSource'
 import { isMusicFreeSource } from '@common/musicFree'
+import toast from '@renderer/plugins/Toast'
 
 const sendUserApiRequest: typeof sendUserApiRequestRemote = async(data) => {
   let stop: () => void
@@ -168,21 +169,29 @@ export default () => {
     }
   })
 
+  const rUserApiListSynced = onUserApiListSynced(({ params: { list, reloadId, removed } }) => {
+    userApi.list = list
+    if (reloadId && reloadId === appSetting['common.apiSource']) void setUserApi(reloadId, true)
+    if (removed) toast(removed.fallback
+      ? t('user_api__sync_removed_fallback', removed)
+      : t('user_api__sync_removed', { name: removed.name }))
+  })
+
   onBeforeUnmount(() => {
+    rUserApiListSynced()
     rUserApiStatus()
     rUserApiShowUpdateAlert()
   })
 
   return async() => {
     await setUserApi(appSetting['common.apiSource'])
-    void getUserApiList().then(list => {
-      // console.log(list)
-      // if (![...apiSourceInfo.map(s => s.id), ...list.map(s => s.id)].includes(appSetting['common.apiSource'])) {
-      //   console.warn('reset api')
-      //   let api = apiSourceInfo.find(api => !api.disabled)
-      //   if (api) apiSource.value = api.id
-      // }
+    void getUserApiList().then(async list => {
       userApi.list = list
+      const selected = appSetting['common.apiSource']
+      // A previous source commit may have finished before its selection update.
+      if (/^user_api/.test(selected) && !list.some(row => row.id === selected)) {
+        await updateSetting({ 'common.apiSource': getLxSourceFallback(selected)?.id ?? '' })
+      }
     }).catch(err => {
       console.log(err)
       showLoadError(err, 'SOURCE_LIST_LOAD_FAILED')

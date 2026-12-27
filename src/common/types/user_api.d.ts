@@ -27,6 +27,12 @@ declare namespace LX {
 
     type UserApiInfo = Omit<UserApiInfoFull, 'script'>
 
+    interface SyncedUserApis {
+      list: UserApiInfo[]
+      reloadId?: string
+      removed?: { name: string, fallback?: string }
+    }
+
     interface UserApiStatus {
       status: boolean
       message?: string

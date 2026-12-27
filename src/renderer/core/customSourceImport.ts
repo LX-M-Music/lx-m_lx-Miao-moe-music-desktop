@@ -47,7 +47,6 @@ const importLxSourceBackup = async(data: unknown): Promise<CustomSourceImportRes
   if (!data.list.length) return { imported: [], errors: [errorText('user_api__backup_empty', '备份中没有音源')] }
   const imported: string[] = []
   const errors: string[] = []
-  const seen = new Set<string>()
   for (const entry of data.list) {
     const name = isRecord(entry) && typeof entry.name === 'string' && entry.name ? entry.name : errorText('user_api__backup_unnamed', '未命名音源')
     try {
@@ -55,8 +54,6 @@ const importLxSourceBackup = async(data: unknown): Promise<CustomSourceImportRes
       if (typeof id !== 'string' || !Object.hasOwn(data.scripts, id) || typeof data.scripts[id] !== 'string') {
         throw new Error(errorText('user_api__backup_missing_script', '备份缺少歌源脚本'))
       }
-      if (seen.has(id)) continue
-      seen.add(id)
       // Reimport through LX to derive desktop IDs and leave the current source selected.
       imported.push(await importLxScript(normalizeScript(data.scripts[id])))
     } catch (error) { errors.push(`${name}: ${error instanceof Error ? error.message : String(error)}`) }
@@ -67,12 +64,11 @@ const importLxSourceBackup = async(data: unknown): Promise<CustomSourceImportRes
 const parseWebDAVSourceBackup = (script: string) => {
   let backup: unknown
   try { backup = JSON.parse(script.replace(/^\uFEFF/, '')) } catch { return }
-  if (!isRecord(backup) || backup.version !== '2' || typeof backup.lastModified !== 'number' || !isRecord(backup.data)) return
+  if (!isRecord(backup) || backup.version !== '2' || typeof backup.lastModified !== 'number' || !isRecord(backup.data) || !('scripts' in backup.data)) return
   validateJsonTree(backup)
   return backup.data
 }
 
-export const importWebDAVSourceBackup = async(script: string) => importLxSourceBackup(parseWebDAVSourceBackup(script))
 
 export const importLocalCustomSource = async(filePath: string): Promise<CustomSourceImportResult> => {
   const path = filePath.toLowerCase()
@@ -83,7 +79,6 @@ export const importLocalCustomSource = async(filePath: string): Promise<CustomSo
   const script = (await readFileLimited(filePath, path.endsWith('.json') ? MAX_BACKUP_FILE : MAX_SCRIPT_BYTES)).toString('utf8')
   if (path.endsWith('.json')) {
     const backup = parseWebDAVSourceBackup(script)
-    // A damaged mobile backup must not be interpreted as a MusicFree plugin or subscription.
     if (backup != null || basename(path) === 'user_apis.json') return importLxSourceBackup(backup)
   }
   return importCustomSource({ script })

@@ -38,7 +38,6 @@ const props = defineProps<{
 
 // 展示状态：优先真实校验结果（checking/valid/expired/error），未实测时回退到字段级启发式结果
 const displayState = (source: CookieSource): string => {
-  if (source === 'tx') return loginStatus.tx
   const status = accountStatus[source]?.status
   if (status == 'checking' || status == 'valid' || status == 'expired' || status == 'error') return status
   return loginStatus[source]

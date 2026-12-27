@@ -2,49 +2,51 @@ import { hash, isEmpty } from './data'
 import { buildPlaylistBase, mergePlaylists, playlistBaseDigest, type PlaylistBase } from './playlistMerge'
 import { recoverPlaylistWrite, type AppliedPlaylistWrite, type PendingPlaylistWrite, type PlaylistWrite } from './playlistRecovery'
 
-// Compare membership in each list separately. Moving a song can also remove it
-// from a list on the other device.
-const removesPlaylistsOrSongs = (current: LX.Sync.List.ListData, replacement: LX.Sync.List.ListData) => {
+// A Walnut scheduled backup can replace the whole cloud file without first
+// reading desktop edits. Its timestamp can be newer even when its songs are older.
+const removesPlaylistsOrSongs = (local: LX.Sync.List.ListData, remote: LX.Sync.List.ListData) => {
   const losesSongs = (before: LX.Music.MusicInfo[], after: LX.Music.MusicInfo[]) => {
     const ids = new Set(after.map(song => song.id))
     return before.some(song => !ids.has(song.id))
   }
-  if (losesSongs(current.defaultList, replacement.defaultList) || losesSongs(current.loveList, replacement.loveList)) return true
-  const incoming = new Map(replacement.userList.map(list => [list.id, list.list]))
-  return current.userList.some(list => {
+  if (losesSongs(local.defaultList, remote.defaultList) || losesSongs(local.loveList, remote.loveList)) return true
+  const incoming = new Map(remote.userList.map(list => [list.id, list.list]))
+  return local.userList.some(list => {
     const next = incoming.get(list.id)
     return !next || losesSongs(list.list, next)
   })
 }
 
-export type Baseline = Partial<Record<LX.WebDAV.Section, { local: string, remote: string }>>
+export type Baseline = Partial<Record<LX.WebDAV.Section, { local: string, remote: string, scope?: string }>>
 type Direction = 'upload' | 'download' | 'conflict' | 'missing' | 'equal' | 'none'
 type Lists = LX.Sync.List.ListData
 type Side = 'local' | 'remote'
 
 const sectionDirection = (operation: 'sync' | 'upload' | 'download', local: LX.WebDAV.Data, remote: LX.WebDAV.Data,
-  section: LX.WebDAV.Section, previous?: Baseline[LX.WebDAV.Section], pair?: Baseline[LX.WebDAV.Section]): Direction => {
+  section: LX.WebDAV.Section, previous?: Baseline[LX.WebDAV.Section], pair?: Baseline[LX.WebDAV.Section], changedScope = false): Direction => {
   const localHash = pair?.local ?? hash(local[section])
   const remoteHash = pair?.remote ?? hash(remote[section])
   if (operation === 'download' && remote[section] === undefined) return 'missing'
   if (localHash === remoteHash) return 'equal'
   if (operation !== 'sync') return operation
-  if (!previous) return remote[section] === undefined ? 'upload' : isEmpty(section, local) ? 'download' : 'conflict'
+  if (section === 'settings' && changedScope) {
+    if (remote[section] !== undefined || (previous && previous.remote !== remoteHash)) return 'conflict'
+    return 'upload'
+  }
+  if (!previous) {
+    if (remote[section] === undefined) return 'upload'
+    return isEmpty(section, local) ? 'download' : 'conflict'
+  }
   const localChanged = localHash !== previous.local
   const remoteChanged = remoteHash !== previous.remote
   if ((localChanged && remoteChanged) || (remoteChanged && remote[section] === undefined)) return 'conflict'
-  // Even a one-sided edit must go through the conflict UI before deleting anything.
-  if (section === 'playlists' && local.playlists && remote.playlists) {
-    if (localChanged && removesPlaylistsOrSongs(remote.playlists, local.playlists)) return 'conflict'
-    if (remoteChanged && removesPlaylistsOrSongs(local.playlists, remote.playlists)) return 'conflict'
-  }
   return localChanged ? 'upload' : remoteChanged ? 'download' : 'none'
 }
 
-export const planSync = (operation: 'sync' | 'upload' | 'download', local: LX.WebDAV.Data, remote: LX.WebDAV.Data, baseline: Baseline, sections: LX.WebDAV.Section[], hashes?: Baseline) => {
+export const planSync = (operation: 'sync' | 'upload' | 'download', local: LX.WebDAV.Data, remote: LX.WebDAV.Data, baseline: Baseline, sections: LX.WebDAV.Section[], hashes?: Baseline, changedScope = false) => {
   const result = { upload: [] as LX.WebDAV.Section[], download: [] as LX.WebDAV.Section[], conflicts: [] as LX.WebDAV.Section[], missing: [] as LX.WebDAV.Section[] }
   for (const section of sections) {
-    const direction = sectionDirection(operation, local, remote, section, baseline[section], hashes?.[section])
+    const direction = sectionDirection(operation, local, remote, section, baseline[section], hashes?.[section], changedScope)
     if (direction !== 'equal' && direction !== 'none') result[direction === 'conflict' ? 'conflicts' : direction].push(section)
   }
   return result
@@ -63,17 +65,9 @@ export interface PlaylistExecution {
 export const planPlaylists = ({
   operation, local, remote, hashes, previous, base, pending, pendingConflict, applied, migrating, containsPrivate,
 }: {
-  operation: LX.WebDAV.Operation
-  local: Lists
-  remote?: Lists
-  hashes: NonNullable<Baseline['playlists']>
-  previous?: Baseline['playlists']
-  base?: PlaylistBase
-  pending?: PendingPlaylistWrite
-  pendingConflict: boolean
-  applied?: AppliedPlaylistWrite
-  migrating: boolean
-  containsPrivate: boolean
+  operation: LX.WebDAV.Operation, local: Lists, remote?: Lists, hashes: NonNullable<Baseline['playlists']>,
+  previous?: Baseline['playlists'], base?: PlaylistBase, pending?: PendingPlaylistWrite, pendingConflict: boolean,
+  applied?: AppliedPlaylistWrite, migrating: boolean, containsPrivate: boolean,
 }) => {
   const manual = operation === 'upload' || operation === 'download'
   const direction = sectionDirection(manual ? operation : 'sync', { playlists: local }, { playlists: remote }, 'playlists', previous, hashes)
@@ -96,11 +90,6 @@ export const planPlaylists = ({
     if (manual) return
     if (pending) {
       const recovered = recoverPlaylistWrite(pending, applied, local, remote, choices)
-      // A recovery receipt is not permission to remove anything from a live copy.
-      if (!choices && recovered.action === 'merge' && !recovered.conflicts.length &&
-        (removesPlaylistsOrSongs(local, recovered.playlists) || (remote && removesPlaylistsOrSongs(remote, recovered.playlists)))) {
-        return { action: 'review' as const }
-      }
       if (recovered.action !== 'replan') return recovered
     }
     if (!remote) return
@@ -115,16 +104,14 @@ export const planPlaylists = ({
   }
   const decision = decide()
   const recoveryChoice = hash('interrupted-playlist-write')
-  const details: LX.WebDAV.PlaylistConflict[] | undefined = decision?.action === 'merge' && decision.conflicts.length ? decision.conflicts
-    : decision?.action === 'review' && remote ? [{
-      id: recoveryChoice,
-      kind: 'recovery',
-      title: '上次写入结果无法确认',
-      local: '保留本机歌单，覆盖云端',
-      remote: '使用当前云端歌单，覆盖本机',
+  const details: LX.WebDAV.PlaylistConflict[] | undefined = decision?.action === 'merge' && decision.conflicts.length ? decision.conflicts :
+    decision?.action === 'review' && remote ? [{
+      id: recoveryChoice, kind: 'recovery', title: '上次写入结果无法确认',
+      local: '保留本机歌单，覆盖云端', remote: '使用当前云端歌单，覆盖本机',
     }] : undefined
-  const conflict = decision ? !!details || decision.action === 'review'
-    : direction === 'conflict' || (!manual && pendingConflict && hashes.local !== hashes.remote)
+  const conflict = decision ? !!details || decision.action === 'review' :
+    direction === 'conflict' || (!manual && pendingConflict && hashes.local !== hashes.remote) ||
+    (!manual && !base && !!remote && (direction === 'download' ? removesPlaylistsOrSongs(local, remote) : direction === 'upload' && removesPlaylistsOrSongs(remote, local)))
 
   const execution = (side: Direction, merged?: Lists, isMerge = false, ancestor?: PlaylistWrite): PlaylistExecution | undefined => {
     const content = merged ?? (side === 'upload' ? local : remote)
@@ -140,20 +127,11 @@ export const planPlaylists = ({
     const final = snapshot(content, contentHash)
     const planned = { ...final.base, local: final.digest, remote: final.digest }
     return {
-      content,
-      contentHash,
-      upload,
-      restore,
-      merged: isMerge,
-      snapshot: planned,
-      ...(upload || (restore && !pending) ? {
-        receipt: {
-          beforeLocal: localSnapshot().base,
-          beforeRemote: remoteSnapshot()?.digest ?? hashes.remote,
-          planned,
-          retry: ancestor,
-        },
-      } : {}),
+      content, contentHash, upload, restore, merged: isMerge, snapshot: planned,
+      ...(upload || (restore && !pending) ? { receipt: {
+        beforeLocal: localSnapshot().base, beforeRemote: remoteSnapshot()?.digest ?? hashes.remote,
+        planned, retry: ancestor,
+      } } : {}),
     }
   }
   const selected = (value: typeof decision) => {
@@ -161,10 +139,7 @@ export const planPlaylists = ({
     return execution('none', value.playlists, value.action === 'merge', 'knownWrite' in value ? value.knownWrite : undefined)
   }
   return {
-    conflict,
-    details,
-    missing: direction === 'missing',
-    clearsPending: !!decision && !conflict,
+    conflict, details, missing: direction === 'missing', clearsPending: !!decision && !conflict,
     summary: decision?.action === 'merge' ? decision.changes : undefined,
     execution: operation !== 'inspect' && operation !== 'resolve' && !conflict
       ? decision ? selected(decision) : execution(direction) : undefined,

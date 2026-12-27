@@ -49,7 +49,7 @@ dd
         :id="`setting_api_source_${item.id}`" name="setting_api_source" :class="$style.sourceOption"
         inline need :model-value="appSetting['common.apiSource']" :disabled="item.disabled" :value="item.id" :aria-label="item.label" @update:model-value="updateSetting({'common.apiSource': $event})")
         span(:class="$style.sourceLabel") {{ item.name }}
-        template(#after-label="")
+        template(v-slot:after-label="{}")
           span(v-if="item.desc || item.statusLabel || item.removable" :class="$style.sourceTail")
             label(v-if="item.desc || item.statusLabel" :for="`setting_api_source_${item.id}`" :class="$style.sourceMeta")
               span(v-if="item.desc" :class="$style.desc") {{ item.desc }}

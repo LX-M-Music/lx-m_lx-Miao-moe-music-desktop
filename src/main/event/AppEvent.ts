@@ -3,17 +3,22 @@ import { EventEmitter } from 'events'
 import { saveAppHotKeyConfig, updateSetting } from '@main/utils'
 import type { BrowserWindow } from 'electron'
 import { log } from '@common/utils'
+import { COOKIE_PLATFORMS, type CookiePlatform } from '@common/webdavCookie'
 
 export class Event extends EventEmitter {
-  private qqVersion = 0
-  private qqUpdatesPending = 0
+  private credentialVersions = { tx: 0, wy: 0, kg: 0 }
+  private credentialPending = { tx: 0, wy: 0, kg: 0 }
 
-  qqCredential() {
-    return { cookie: global.lx.appSetting['cookie.tx'], version: this.qqVersion, pending: this.qqUpdatesPending > 0 }
+  cookieCredential(platform: CookiePlatform) {
+    return { cookie: global.lx.appSetting[`cookie.${platform}`], version: this.credentialVersions[platform], pending: this.credentialPending[platform] > 0 }
   }
 
-  qq_cookie_committed() {
-    this.emit('qq_cookie_committed')
+  qqCredential() {
+    return this.cookieCredential('tx')
+  }
+
+  qq_cookie_committed(verifiedCookie?: string) {
+    this.emit('qq_cookie_committed', verifiedCookie)
   }
   // closeAll() {
   //   this.emit(COMMON_EVENT_NAME.closeAll)
@@ -45,32 +50,44 @@ export class Event extends EventEmitter {
    */
   // Keep the original promise so legacy callers can ignore it while the rejection is logged below.
   // eslint-disable-next-line @typescript-eslint/promise-function-async
-  update_config(setting: Partial<LX.AppSetting>, guard?: (current: LX.AppSetting) => boolean) {
-    const manualQQUpdate = !guard && Object.hasOwn(setting, 'cookie.tx')
+  update_config(setting: Partial<LX.AppSetting>, guard?: (current: LX.AppSetting) => boolean, rotateAccount = false, verifiedQQ?: string) {
+    const manual = !guard ? COOKIE_PLATFORMS.filter(p => Object.hasOwn(setting, `cookie.${p}`)) : []
     // Invalidate work at enqueue time, including A → B → A in a single disk-write batch.
-    if (manualQQUpdate) {
-      this.qqVersion++
-      this.qqUpdatesPending++
+    for (const p of manual) {
+      this.credentialVersions[p]++
+      this.credentialPending[p]++
     }
-    const task = updateSetting(setting, false, guard).then(({ setting: newSetting, updatedSettingKeys, updatedSetting, applied }) => {
-      if (applied) this.config_committed(newSetting, updatedSettingKeys, updatedSetting, true)
+    const task = updateSetting(setting, false, guard).then(async({ setting: newSetting, updatedSettingKeys, updatedSetting, applied }) => {
+      if (applied) {
+        this.config_committed(newSetting, updatedSettingKeys, updatedSetting, !rotateAccount, verifiedQQ)
+        if (manual.length) {
+          // A manual credential commit may occur while a prior store operation is completing.
+          try {
+            const { noteManualCookie } = await import('../modules/webdav/mobileCookies')
+            for (const p of manual) {
+              if (updatedSettingKeys.includes(`cookie.${p}`) && global.lx.appSetting[`cookie.${p}`] === newSetting[`cookie.${p}`])
+                await noteManualCookie(p, newSetting[`cookie.${p}`])
+            }
+          } catch { /* Existing local credential commit remains valid. */ }
+        }
+      }
       return applied
     }).finally(() => {
-      if (manualQQUpdate && --this.qqUpdatesPending === 0) this.qq_cookie_committed()
+      for (const p of manual) if (--this.credentialPending[p] === 0 && p === 'tx') this.qq_cookie_committed()
     })
     void task.catch(error => { log.error(error) })
     return task
   }
 
-  config_committed(setting: LX.AppSetting, keys: Array<keyof LX.AppSetting>, changed: Partial<LX.AppSetting>, qqMutationAlreadyHandled = false) {
+  config_committed(setting: LX.AppSetting, keys: Array<keyof LX.AppSetting>, changed: Partial<LX.AppSetting>, qqMutationAlreadyHandled = false, verifiedQQ?: string) {
     const qqChanged = !qqMutationAlreadyHandled && keys.includes('cookie.tx')
-    if (qqChanged) this.qqVersion++
+    if (!qqMutationAlreadyHandled) for (const p of COOKIE_PLATFORMS) if (keys.includes(`cookie.${p}`)) this.credentialVersions[p]++
     global.lx.appSetting = setting
     if (!keys.length) return
     // Listener failures must not turn a committed save into an apparent disk failure.
     try { this.emit('update_config', setting) } catch (error) { log.error(error) }
     try { this.updated_config(keys, changed) } catch (error) { log.error(error) }
-    if (qqChanged && !this.qqUpdatesPending) this.qq_cookie_committed()
+    if ((qqChanged || verifiedQQ) && !this.credentialPending.tx) this.qq_cookie_committed(verifiedQQ)
   }
 
   system_theme_change(isDark: boolean) {

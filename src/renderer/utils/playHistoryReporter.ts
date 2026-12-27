@@ -12,9 +12,10 @@
  *   - 仅在自然播放完毕（onEnded）时上报，切歌/手动停止不上报
  */
 
-import { getCookie, getCookieValue, hasCookie, isCookieValid, isPlayHistorySyncEnabled, type MusicSource } from '@renderer/utils/cookieManager'
+import { getCookie, hasCookie, isCookieValid, isPlayHistorySyncEnabled, type MusicSource } from '@renderer/utils/cookieManager'
 import { linuxapi } from '@renderer/utils/musicSdk/wy/utils/crypto'
 import { toMD5 } from '@renderer/utils/musicSdk/utils'
+import { readKugouCredential } from '@common/webdavCookie'
 import { httpFetch } from '@renderer/utils/request'
 
 interface FetchResponse {
@@ -74,17 +75,9 @@ const KG_SIGN_SALT = 'OIlwieks28dk2k092lksi2UIkp'
 interface KugouAuth { userid: string, token: string, mid: string, dfid: string }
 
 const getKugouAuth = (cookie: string): KugouAuth => {
-  const encoded = getCookieValue(cookie, 'KuGoo')
-  if (!encoded) throw new Error('kg: missing KuGoo')
-  let value = encoded
-  try { value = decodeURIComponent(value) } catch {}
-  const account = new URLSearchParams(value.replace(/^"|"$/g, ''))
-  return {
-    userid: account.get('KugooID') ?? account.get('KugouID') ?? '',
-    token: account.get('t') ?? '',
-    mid: getCookieValue(cookie, 'kg_mid') ?? '-',
-    dfid: getCookieValue(cookie, 'kg_dfid') ?? '-',
-  }
+  const auth = readKugouCredential(cookie)
+  if (!auth) throw new Error('kg: incomplete credentials')
+  return auth
 }
 
 const requestKugou = async(path: string, router: string, data: Record<string, any>, auth: KugouAuth) => {

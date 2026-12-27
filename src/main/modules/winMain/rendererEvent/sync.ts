@@ -12,7 +12,7 @@ import {
   removeServerDevice,
 } from '@main/modules/sync'
 import { sendEvent } from '../main'
-import { getWebDAVLastResult, readWebDAVSourceBackup, runWebDAV } from '@main/modules/webdav'
+import { getWebDAVLastResult, runWebDAV, getWebDAVIgnoredSettings, updateWebDAVIgnoredSetting } from '@main/modules/webdav'
 
 
 let selectModeListenr: ((mode: LX.Sync.ModeTypes[keyof LX.Sync.ModeTypes] | null) => void) | null = null
@@ -20,11 +20,11 @@ let selectModeListenr: ((mode: LX.Sync.ModeTypes[keyof LX.Sync.ModeTypes] | null
 export default () => {
   mainHandle<LX.WebDAV.Request, LX.WebDAV.Result>(WIN_MAIN_RENDERER_EVENT_NAME.webdav_action, async({ params }) => {
     if (typeof params === 'string') return runWebDAV(params)
-    if (params.operation === 'test') return runWebDAV('test', undefined, false, params.config)
-    return runWebDAV(params.operation, params.operation === 'resolve' ? params.resolution : undefined, params.skipDownloadRestore)
+    if (params.operation === 'test') return runWebDAV('test', undefined, params.config)
+    return runWebDAV(params.operation, params.resolution)
   })
   mainHandle<LX.WebDAV.Result | null>(WIN_MAIN_RENDERER_EVENT_NAME.webdav_last_result, async() => getWebDAVLastResult())
-  mainHandle<LX.WebDAV.ConnectionConfig | undefined, string>(WIN_MAIN_RENDERER_EVENT_NAME.webdav_read_source_backup, async({ params }) => readWebDAVSourceBackup(params))
+  mainHandle<{ key: string, ignored: boolean } | undefined, LX.WebDAV.IgnoreState>(WIN_MAIN_RENDERER_EVENT_NAME.webdav_ignored_settings, async({ params }) => params ? updateWebDAVIgnoredSetting(params.key, params.ignored) : { keys: getWebDAVIgnoredSettings() })
   mainHandle<LX.Sync.SyncServiceActions, any>(WIN_MAIN_RENDERER_EVENT_NAME.sync_action, async({ params: data }) => {
     switch (data.action) {
       case 'enable_server':

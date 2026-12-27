@@ -191,7 +191,7 @@ export const openRemotePlaylist = async(local: LocalPlaylist, mode?: 'refresh'):
     if (!own.some(playlist => playlist.id === id)) throw new WritebackError('owner')
     const loginType = platform === 'wechat' ? 1 : 2
     const invalid = () => new WritebackError('failed')
-    const writeCgi = async(method: 'AddSonglist' | 'DelSonglist', param: Record<string, unknown>) => qqRequest(async(currentCookie, key) => {
+    const writeCgi = (method: 'AddSonglist' | 'DelSonglist', param: Record<string, unknown>) => qqRequest((currentCookie, key) => {
       const payload = buildQQPlaylistBody(ownerId, key, loginType, 'music.musicasset.PlaylistDetailWrite', method, param)
       if (param.dirId === 201) {
         // Local synchronous signing does not create another account-check boundary.
@@ -202,7 +202,7 @@ export const openRemotePlaylist = async(local: LocalPlaylist, mode?: 'refresh'):
     let dirId: number | undefined
     const tid = qqPlaylistId(id)
     const readDetail = async() => {
-      const page = await readQQPlaylist(tid, async param => qqRequest(async(currentCookie, key) =>
+      const page = await readQQPlaylist(tid, param => qqRequest((currentCookie, key) =>
         fetchQQPlaylistPage(currentCookie, ownerId, key, loginType, param, invalid), 'read'), { previousDirectory: dirId })
       await assertQQSession()
       const tracks = page.songs.map(song => {

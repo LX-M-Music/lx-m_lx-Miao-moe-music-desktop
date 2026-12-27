@@ -9,20 +9,21 @@ import type { QQLoginContext, QQLoginSnapshot } from '@common/qqWebCookie'
 
 type RemoveListener = () => void
 
-export const runWebDAV = async(operation: LX.WebDAV.Operation, resolution?: LX.WebDAV.Resolution, skipDownloadRestore = false, testConfig?: LX.WebDAV.ConnectionConfig) => {
+export const runWebDAV = async(operation: LX.WebDAV.Operation, resolution?: LX.WebDAV.Resolution, testConfig?: LX.WebDAV.ConnectionConfig) => {
   let request: LX.WebDAV.Request
   if (operation === 'resolve') {
     if (!resolution) throw new Error('WEBDAV_INVALID_CONFIG')
-    request = { operation, resolution, skipDownloadRestore }
+    request = { operation, resolution }
   } else if (operation === 'test' && testConfig) {
     request = { operation, config: testConfig }
   } else {
-    request = operation === 'sync' && skipDownloadRestore ? { operation, skipDownloadRestore: true } : operation
+    request = operation
   }
   return rendererInvoke<LX.WebDAV.Request, LX.WebDAV.Result>(WIN_MAIN_RENDERER_EVENT_NAME.webdav_action, request)
 }
 export const getWebDAVLastResult = async() => rendererInvoke<LX.WebDAV.Result | null>(WIN_MAIN_RENDERER_EVENT_NAME.webdav_last_result)
-export const readWebDAVSourceBackup = async(draft?: LX.WebDAV.ConnectionConfig) => rendererInvoke<LX.WebDAV.ConnectionConfig | undefined, string>(WIN_MAIN_RENDERER_EVENT_NAME.webdav_read_source_backup, draft)
+export const webdavIgnoredSettings = async(change?: { key: string, ignored: boolean }) =>
+  rendererInvoke<typeof change, LX.WebDAV.IgnoreState>(WIN_MAIN_RENDERER_EVENT_NAME.webdav_ignored_settings, change)
 
 export const getSetting = async() => {
   return rendererInvoke<LX.AppSetting>(CMMON_EVENT_NAME.get_app_setting)
@@ -36,6 +37,8 @@ export const onSettingChanged = (listener: LX.IpcRendererEventListenerParams<Par
     rendererOff(WIN_MAIN_RENDERER_EVENT_NAME.on_config_change, listener)
   }
 }
+
+export const clearWebDAVCookie = async(platform: LX.WebDAV.CookiePlatform) => rendererInvoke<LX.WebDAV.CookiePlatform, boolean>(WIN_MAIN_RENDERER_EVENT_NAME.webdav_clear_cookie, platform)
 
 export const getQQLoginContext = async() => rendererInvoke<QQLoginContext>(WIN_MAIN_RENDERER_EVENT_NAME.qq_login_status)
 export const reportQQAuthFailure = async(context: Pick<QQLoginContext, 'version' | 'cookieTag'>) =>
@@ -186,6 +189,10 @@ export const onUserApiStatus = (listener: LX.IpcRendererEventListenerParams<LX.U
   return () => {
     rendererOff(WIN_MAIN_RENDERER_EVENT_NAME.user_api_status, listener)
   }
+}
+export const onUserApiListSynced = (listener: LX.IpcRendererEventListenerParams<LX.UserApi.SyncedUserApis>): RemoveListener => {
+  rendererOn(WIN_MAIN_RENDERER_EVENT_NAME.user_api_list_synced, listener)
+  return () => rendererOff(WIN_MAIN_RENDERER_EVENT_NAME.user_api_list_synced, listener)
 }
 export const getUserApiList = async() => {
   return rendererInvoke<LX.UserApi.UserApiInfo[]>(WIN_MAIN_RENDERER_EVENT_NAME.get_user_api_list)

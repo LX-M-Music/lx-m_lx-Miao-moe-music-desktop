@@ -23,7 +23,6 @@ export interface PlaylistBase {
 export interface PlaylistConflict {
   id: string
   kind: 'playlist' | 'name' | 'source' | 'track' | 'order'
-  removedOn?: Side
   title: string
   local: string
   remote: string
@@ -148,11 +147,7 @@ export const mergeOrder = (
 }
 
 const conflictSide = <T>(base: T, l: T, r: T, same: (l: T, r: T) => boolean) => {
-  if (same(l, r)) return 'local'
-  // An item missing on one side of a shared baseline needs an explicit choice,
-  // including when replaying an interrupted write. New items still merge normally.
-  if (base !== undefined && (l === undefined || r === undefined)) return
-  if (same(base, r)) return 'local'
+  if (same(l, r) || same(base, r)) return 'local'
   if (same(base, l)) return 'remote'
 }
 const equal = <T>(a: T, b: T) => a === b
@@ -246,14 +241,12 @@ export const mergePlaylists = (
     key: readonly string[],
     title: string,
     describe: () => [string, string],
-    removedOn?: Side,
   ): Side => {
     const id = digest([kind, ...key])
     const choice = choices?.get(id)
     if (choice) return choice
     const [local, remote] = describe()
-    conflicts.push({ id, kind, title, local, remote, ...(removedOn ? { removedOn } : {}) })
-    // Until a choice is supplied the preview leaves this local entry unchanged.
+    conflicts.push({ id, kind, title, local, remote })
     return 'local'
   }
 
@@ -278,8 +271,7 @@ export const mergePlaylists = (
       const lTrack = localData.get(id)
       const rTrack = remoteData.get(id)
       const side = conflictSide(oldItems.get(id)?.digest, lDigest, rDigest, equal) ??
-        choose('track', [key, id], `${title} · ${trackLabel((lTrack ?? rTrack)!)}`, () => trackPair(lTrack, rTrack, digest),
-          !lTrack ? 'local' : !rTrack ? 'remote' : undefined)
+        choose('track', [key, id], `${title} · ${trackLabel((lTrack ?? rTrack)!)}`, () => trackPair(lTrack, rTrack, digest))
       const track = side === 'local' ? lTrack : rTrack
       if (track) kept.set(id, track)
     }
@@ -307,7 +299,7 @@ export const mergePlaylists = (
     const locationUpdateTime = maxTime(lList?.locationUpdateTime, rList?.locationUpdateTime)
     if (!old || !l || !r) {
       const side = conflictSide(old, l, r, (a, b) => a && b ? sameList(a, b) : a === b) ??
-        choose('playlist', [id], title, () => listPair(lList, rList, digest), !l ? 'local' : !r ? 'remote' : undefined)
+        choose('playlist', [id], title, () => listPair(lList, rList, digest))
       const list = side === 'local' ? lList : rList
       if (list) kept.set(id, { ...list, locationUpdateTime })
       continue

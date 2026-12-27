@@ -1,38 +1,19 @@
-import { reactive, ref } from '@common/utils/vueTools'
-import type { QQLoginSnapshot, QQLoginState } from '@common/qqWebCookie'
+import { reactive, ref, watch } from '@common/utils/vueTools'
 import { COOKIE_SOURCES, hasCookie, isCookieValid, type CookieSource } from '@renderer/utils/cookieManager'
 import { updateSetting, appSetting } from '@renderer/store/setting'
-import { checkCookiePlaylists } from '@renderer/utils/cookiePlaylistApi'
+import { checkCookiePlaylists, type CookiePlaylistCheck } from '@renderer/utils/cookieSync'
+import { clearWebDAVCookie } from '@renderer/utils/ipc'
+import type { QQLoginSnapshot, QQLoginState } from '@common/qqWebCookie'
 
-/**
- * 各平台登录状态
- *
- * QQ 登录由主进程校验并推送快照。其他平台保留两层状态。
- * - loginStatus（启发式）：基于已保存 Cookie 的字段级校验，同步计算，用于即时渲染
- *   - valid:   Cookie 存在且包含平台必需的登录字段
- *   - invalid: Cookie 存在但缺少必需字段（过期或复制不完整）
- *   - none:    未保存 Cookie
- * - accountStatus（真实校验，对齐 LX-X 手机版 platformAccount）：
- *   调用平台接口实测 Cookie 是否仍然有效，带结果缓存（Cookie 未变化不重复请求）。
- *   - none:      未保存 Cookie
- *   - unchecked: 已保存但尚未实测
- *   - checking:  实测中
- *   - valid:     实测有效（name 为平台昵称，可能为空）
- *   - expired:   实测登录已过期
- *   - invalid:   Cookie 缺少必需字段
- *   - error:     网络等原因检查失败（不代表 Cookie 无效）
- */
-
+// QQ is verified by the main process. Other platforms also expose the upstream API check.
 export type LoginState = QQLoginState | 'invalid'
-export const qqLoginVersion = ref(-1)
-let qqSequence = -1
-
 export type AccountState = 'none' | 'unchecked' | 'checking' | 'valid' | 'expired' | 'invalid' | 'error'
-
 export interface AccountInfo {
   status: AccountState
   name?: string
 }
+export const qqLoginVersion = ref(-1)
+let qqSequence = -1
 
 export const COOKIE_SETTING_KEYS: Record<CookieSource, 'cookie.wy' | 'cookie.tx' | 'cookie.kg' | 'cookie.kw' | 'cookie.mg'> = {
   wy: 'cookie.wy',
@@ -58,8 +39,12 @@ export const accountStatus = reactive<Record<CookieSource, AccountInfo>>({
   mg: { status: 'none' },
 })
 
+const checkedCookies = new Map<CookieSource, string>()
+const checkingPromises = new Map<CookieSource, { cookie: string, promise: Promise<void> }>()
+const getCookie = (source: CookieSource) => (appSetting?.[COOKIE_SETTING_KEYS[source]] ?? '').trim()
+
 export const applyQQLoginSnapshot = ({ state, version, sequence }: QQLoginSnapshot) => {
-  if (sequence <= qqSequence) return
+  if (sequence < qqSequence) return
   qqSequence = sequence
   loginStatus.tx = state
   qqLoginVersion.value = version
@@ -69,85 +54,69 @@ export const refreshLoginStatus = () => {
   for (const source of COOKIE_SOURCES) {
     if (source === 'tx') continue
     loginStatus[source] = !hasCookie(source) ? 'none' : (isCookieValid(source) ? 'valid' : 'invalid')
-    // 启发式结果同步到真实状态层：未实测前以字段级结果预填充
-    const account = accountStatus[source]
-    if (loginStatus[source] == 'none') {
-      account.status = 'none'
-      account.name = undefined
-    } else if (account.status == 'none') {
-      account.status = 'unchecked'
+    const cookie = getCookie(source)
+    if (loginStatus[source] === 'none') {
+      checkedCookies.delete(source)
+      checkingPromises.delete(source)
+      accountStatus[source] = { status: 'none' }
+    } else if (checkedCookies.get(source) !== cookie && checkingPromises.get(source)?.cookie !== cookie) {
+      checkedCookies.delete(source)
+      checkingPromises.delete(source)
+      accountStatus[source] = { status: loginStatus[source] === 'invalid' ? 'invalid' : 'unchecked' }
     }
   }
 }
+
+// WebDAV or login can change saved credentials while a status dialog is open.
+watch(() => COOKIE_SOURCES.filter(source => source !== 'tx').map(getCookie), refreshLoginStatus, { flush: 'sync' })
 
 export const countValidLogin = () => COOKIE_SOURCES.filter(source => loginStatus[source] == 'valid').length
 
 export const clearCookie = async(source: CookieSource) => {
-  await updateSetting({ [COOKIE_SETTING_KEYS[source]]: '' })
+  if (source === 'tx' || source === 'wy' || source === 'kg') {
+    if (!await clearWebDAVCookie(source)) return
+  }
+  else await updateSetting({ [COOKIE_SETTING_KEYS[source]]: '' })
   refreshLoginStatus()
 }
 
-// ---------------------------------------------------------------------------
-// 真实校验（调用平台接口，结果按 Cookie 指纹缓存）
-// ---------------------------------------------------------------------------
 
-const checkedCookieFingerprints = new Map<CookieSource, string>()
-const checkingPromises = new Map<CookieSource, Promise<void>>()
-
-const fingerprint = (cookie: string) => {
-  let hash = 5381
-  for (let i = 0; i < cookie.length; i++) hash = ((hash << 5) + hash + cookie.charCodeAt(i)) | 0
-  return String(hash)
+// Record the result from the existing manual playlist check; do not request it again.
+export const recordAccountCheck = (source: CookieSource, cookie: string, status: CookiePlaylistCheck['status']) => {
+  if (source === 'tx' || getCookie(source) !== cookie.trim()) return
+  checkingPromises.delete(source)
+  const checked = { success: 'valid', login_expired: 'expired', invalid_cookie: 'invalid', missing_cookie: 'none', failed: 'error' } as const
+  if (status === 'failed') checkedCookies.delete(source)
+  else checkedCookies.set(source, cookie.trim())
+  accountStatus[source] = { status: checked[status] }
 }
 
-const getCookie = (source: CookieSource) => appSetting[COOKIE_SETTING_KEYS[source]] ?? ''
-
-/** 实测单个平台的 Cookie 有效性（Cookie 未变化时直接返回缓存结果） */
 export const checkAccount = async(source: CookieSource, force = false): Promise<void> => {
+  // QQ's snapshot, validation, and expiry/renewal remain owned by the main process.
   if (source === 'tx') return
-  const cookie = getCookie(source).trim()
+  const cookie = getCookie(source)
   if (!cookie) {
-    accountStatus[source] = { status: 'none' }
-    checkedCookieFingerprints.delete(source)
+    recordAccountCheck(source, cookie, 'missing_cookie')
     return
   }
-  const fp = fingerprint(cookie)
-  if (!force && checkedCookieFingerprints.get(source) === fp) return
+  if (!force && checkedCookies.get(source) === cookie) return
   const running = checkingPromises.get(source)
-  if (running) return running
-
-  accountStatus[source] = { status: 'checking', name: accountStatus[source].name }
-  const task = (async() => {
+  if (running?.cookie === cookie) return running.promise
+  accountStatus[source] = { status: 'checking' }
+  const task = { cookie, promise: Promise.resolve() }
+  checkingPromises.set(source, task)
+  task.promise = (async() => {
     try {
       const result = await checkCookiePlaylists(source)
-      checkedCookieFingerprints.set(source, fp)
-      switch (result.status) {
-        case 'success':
-          accountStatus[source] = { status: 'valid' }
-          break
-        case 'login_expired':
-          accountStatus[source] = { status: 'expired' }
-          break
-        case 'invalid_cookie':
-          accountStatus[source] = { status: 'invalid' }
-          break
-        case 'missing_cookie':
-          accountStatus[source] = { status: 'none' }
-          break
-        default:
-          accountStatus[source] = { status: 'error' }
-      }
+      if (checkingPromises.get(source) === task) recordAccountCheck(source, cookie, result.status)
     } catch {
-      accountStatus[source] = { status: 'error' }
+      if (checkingPromises.get(source) === task) recordAccountCheck(source, cookie, 'failed')
     } finally {
-      checkingPromises.delete(source)
+      if (checkingPromises.get(source) === task) checkingPromises.delete(source)
     }
   })()
-  checkingPromises.set(source, task)
-  return task
+  return task.promise
 }
 
-/** 实测所有已保存 Cookie 的平台（启动 / 打开登录弹窗时调用） */
-export const checkAllAccounts = async(force = false): Promise<void> => {
-  await Promise.allSettled(COOKIE_SOURCES.map(async source => checkAccount(source, force)))
-}
+export const checkAllAccounts = (force = false): Promise<void> =>
+  Promise.all(COOKIE_SOURCES.map(source => checkAccount(source, force))).then(() => {})

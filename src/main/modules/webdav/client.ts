@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto'
 import { WebDAVError } from './errors'
 
 const MAX_BYTES = 32 * 1024 * 1024
-const IDLE_TIMEOUT = 30_000
+const IDLE_TIMEOUT = 15_000
 const TRANSFER_LIMIT = 10 * 60_000
 const retryDelay = async() => new Promise<void>(resolve => setTimeout(resolve, 1000))
 const FILE_NAME = 'lx-music-sync.json'
@@ -38,7 +38,7 @@ export const resolveConfig = (config: LX.WebDAV.Config, fileName = FILE_NAME) =>
   if (parts.some(part => part == '.' || part == '..' || /[\\\x00-\x1f]/.test(part))) throw new WebDAVError('invalid_config')
   const directories = parts.map((_, index) => new URL(parts.slice(0, index + 1).map(encodeURIComponent).join('/') + '/', base))
   const directory = directories[directories.length - 1] ?? base
-  if (![FILE_NAME, 'playlists.json', 'lists.json', 'user_apis.json'].includes(fileName)) throw new WebDAVError('invalid_config')
+  if (![FILE_NAME, 'playlists.json', 'user_apis.json', 'cookies.json', 'lxm_playlists.json', 'lxm_user_apis.json', 'lxm_cookies.json'].includes(fileName)) throw new WebDAVError('invalid_config')
   const file = new URL(fileName, directory)
   return { base, directories, directory, file, identity: `${file.href}\n${config.username}` }
 }
@@ -229,7 +229,7 @@ export const createClient = (config: LX.WebDAV.Config, fileName = FILE_NAME) => 
   return {
     identity: paths.identity,
     directory: paths.directory.href,
-    read: async(previous?: RemoteFile) => readFile(paths.file, previous),
+    read: (previous?: RemoteFile) => readFile(paths.file, previous),
     async write(content: string, previous: RemoteFile, checkCurrent?: () => Promise<void>) {
       if (previous.content == null) {
         await ensureDirectory()

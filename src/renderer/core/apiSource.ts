@@ -4,9 +4,11 @@ import { removeUserApi, setUserApi as setUserApiAction } from '@renderer/utils/i
 import musicSdk from '@renderer/utils/musicSdk'
 import apiSourceInfo from '@renderer/utils/musicSdk/api-source-info'
 import { isMusicFreeSource } from '@common/musicFree'
+import { getLxSourceFallback as findLxSourceFallback } from '@common/lxSources'
+import { formatError } from '@common/utils/errorMessage'
 
 export const getLxSourceFallback = (id: string) =>
-  apiSourceInfo.find(api => !api.disabled) ?? userApi.list.find(item => item.id !== id)
+  findLxSourceFallback(id, userApi.list, apiSourceInfo)
 
 export const removeLxSource = async(id: string) => {
   if (appSetting['common.apiSource'] === id) {
@@ -17,8 +19,8 @@ export const removeLxSource = async(id: string) => {
 }
 
 let prevId = ''
-export const setUserApi = async(apiId: string) => {
-  if (prevId == apiId) return
+export const setUserApi = async(apiId: string, force = false) => {
+  if (prevId == apiId && !force && (userApi.status || userApi.message === 'initing')) return
   prevId = apiId
   if (window.lx.apiInitPromise[1]) {
     window.lx.apiInitPromise[0] = new Promise<boolean>(resolve => {
@@ -41,6 +43,9 @@ export const setUserApi = async(apiId: string) => {
     }).catch(err => {
       if (prevId != apiId) return
       if (!window.lx.apiInitPromise[1]) window.lx.apiInitPromise[2](false)
+      userApi.message = formatError(err, '', 'SOURCE_LOAD_FAILED')
+      // A synchronized script replacement keeps its ID even if runtime initialization fails.
+      if (force) return
       console.log(err)
       let api = apiSourceInfo.find(api => !api.disabled)
       if (!api) return

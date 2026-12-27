@@ -49,9 +49,7 @@ export const recoverPlaylistWrite = (pending: PendingPlaylistWrite, applied: App
   }
   const planned = restorePlaylistBase(write.planned, [local, remote], hash)
   if (!planned) return { action: 'review' as const }
-  // Reconstruct the local side only. A local removal stays absent here so the
-  // final merge asks about it against the live cloud copy, not the old upload.
-  const replay = mergePlaylists(write.beforeLocal, local, planned, hash)
-  if (replay.conflicts.some(item => item.removedOn !== 'local')) return { action: 'review' as const }
+  const replay = mergePlaylists(write.beforeLocal, local, planned, hash, choices)
+  if (replay.conflicts.length) return { action: 'review' as const }
   return { action: 'merge' as const, ...mergePlaylists(write.planned, replay.playlists, remote, hash, choices), knownWrite }
 }
