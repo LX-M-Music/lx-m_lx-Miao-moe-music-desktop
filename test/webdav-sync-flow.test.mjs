@@ -154,7 +154,10 @@ const env = {
   mfRecords: [],
 }
 const worker = {
-  webdavRead: async() => ({ data: {}, revision: env.revision }),
+  webdavRead: async sections => ({
+    data: {}, revision: env.revision,
+    revisions: Object.fromEntries(sections.map(section => [section, env.revision])),
+  }),
   webdavRevision: async() => env.revision,
   webdavRestore: async(root, data, files, sections, revision) => {
     env.restores.push({ data: clone(data), files: clone(files), sections: [...sections], revision })

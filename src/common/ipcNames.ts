@@ -157,6 +157,7 @@ const modules = {
     sync_action: 'sync_action',
     webdav_action: 'webdav_action',
     webdav_last_result: 'webdav_last_result',
+    webdav_read_source_backup: 'webdav_read_source_backup',
     sync_get_server_devices: 'sync_get_server_devices',
     sync_remove_server_device: 'sync_remove_server_device',
 
@@ -179,6 +180,9 @@ const modules = {
     download_list_clear: 'download_list_clear',
 
     cookie_login: 'cookie_login',
+    qq_login_status: 'qq_login_status',
+    qq_login_changed: 'qq_login_changed',
+    qq_login_auth_failed: 'qq_login_auth_failed',
     cookie_login_embedded: 'cookie_login_embedded',
     cookie_login_embedded_cancel: 'cookie_login_embedded_cancel',
   },

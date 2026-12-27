@@ -14,6 +14,7 @@ import { getDislikeListInfo, dislikeInfoOverwrite } from './modules/dislike_list
 import { syncRevision } from './syncRevision'
 import { hash, portableDownloads, isCompleted, validateData } from '../../modules/webdav/data'
 import { WebDAVError } from '../../modules/webdav/errors'
+import type { AppliedPlaylistWrite } from '../../modules/webdav/playlistRecovery'
 import { isPrivatePlaylistId, retainPrivatePlaylists } from '@common/privatePlaylists'
 
 export interface BackupFile { name: string, data: string }
@@ -143,7 +144,8 @@ const restoreTransaction = async<T>(root: string, files: BackupFile[], apply: ()
 export const backupRestore = async(root: string, data: BackupData, files: BackupFile[]) => restoreTransaction(root, files, () => { applyDatabase(data); return backupRead() })
 
 export const webdavRevision = syncRevision
-export const webdavRead = (sections: LX.WebDAV.Section[]) => {
+const playlistMarker = (target: string) => 'webdav_playlist_applied_' + target
+export const webdavRead = (sections: LX.WebDAV.Section[], playlistTarget?: string) => {
   const data: LX.WebDAV.Data = {}
   if (sections.includes('playlists')) {
     data.playlists = {
@@ -158,10 +160,16 @@ export const webdavRead = (sections: LX.WebDAV.Section[]) => {
     if (sections.includes('downloadHistory')) data.downloadHistory = tasks.filter(isCompleted)
     if (sections.includes('downloadTasks')) data.downloadTasks = tasks.filter(task => !isCompleted(task))
   }
-  return { data, revision: syncRevision(sections) }
+  const marker = playlistTarget ? getDB().prepare('SELECT field_value FROM db_info WHERE field_name = ?').get(playlistMarker(playlistTarget)) as { field_value: string } | undefined : undefined
+  return {
+    data,
+    revision: syncRevision(sections),
+    revisions: Object.fromEntries(sections.map(section => [section, syncRevision([section])])),
+    appliedPlaylistWrite: marker ? JSON.parse(marker.field_value) as AppliedPlaylistWrite : undefined,
+  }
 }
 
-export const webdavRestore = async(root: string, data: LX.WebDAV.Data, files: BackupFile[], sections: LX.WebDAV.Section[], revision: string) => {
+export const webdavRestore = async(root: string, data: LX.WebDAV.Data, files: BackupFile[], sections: LX.WebDAV.Section[], revision: string, playlistWrite?: AppliedPlaylistWrite & { target: string }) => {
   if (syncRevision(sections) !== revision) throw new WebDAVError('local_changed')
   validateData(data, sections)
   return restoreTransaction(root, files, async() => {
@@ -189,6 +197,13 @@ export const webdavRestore = async(root: string, data: LX.WebDAV.Data, files: Ba
         userList: getAllUserList().filter(list => isPrivatePlaylistId(list.id)).map(list => ({ ...list, list: getListMusics(list.id) })),
       }
       listDataOverwrite(retainPrivatePlaylists(data.playlists, local))
+      if (playlistWrite) {
+        const { target, ...applied } = playlistWrite
+        const db = getDB()
+        const key = playlistMarker(target)
+        db.prepare('DELETE FROM db_info WHERE field_name = ?').run(key)
+        db.prepare('INSERT INTO db_info (field_name, field_value) VALUES (?, ?)').run(key, JSON.stringify(applied))
+      }
     }
     if (data.dislike !== undefined) await dislikeInfoOverwrite(data.dislike)
     // Return only canonicalized values, not another copy of the entire library.

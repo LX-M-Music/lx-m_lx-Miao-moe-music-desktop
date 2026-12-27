@@ -1,9 +1,25 @@
 import { reactive } from '@common/utils/vueTools'
-import { activeIds, routeKey } from '@common/sourceRoutes'
+import { activeIds, platforms, routeKey } from '@common/sourceRoutes'
 import { apiSource, userApi } from '@renderer/store'
-import { appSetting } from '@renderer/store/setting'
-import { setUserApi as setUserApiAction } from '@renderer/utils/ipc'
+import { appSetting, updateSetting } from '@renderer/store/setting'
+import { removeUserApi, setUserApi as setUserApiAction } from '@renderer/utils/ipc'
 import { isLoadBalanceApiSelected } from '@common/downloadLoadBalance'
+
+export const removeLxSource = async(id: string) => {
+  const reset: Partial<LX.AppSetting> = {}
+  if (appSetting['common.apiSource'] === id) reset['common.apiSource'] = 'temp'
+  for (const platform of platforms) {
+    const key = `common.apiSource.${platform}` as const
+    if (appSetting[key] === id) reset[key] = 'temp'
+  }
+  const pool = appSetting['download.loadBalanceSources']
+  if (Array.isArray(pool)) {
+    const remaining = pool.filter(token => typeof token === 'string' && !token.endsWith(`:${id}`))
+    if (remaining.length !== pool.length) reset['download.loadBalanceSources'] = remaining
+  }
+  if (Object.keys(reset).length) await updateSetting(reset)
+  userApi.list = await removeUserApi([id])
+}
 
 export const providerStatus = reactive(new Map<string, LX.UserApi.UserApiStatus>())
 // Extra custom sources loaded only for download load balancing report their

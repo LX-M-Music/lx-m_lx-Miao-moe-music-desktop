@@ -271,9 +271,9 @@ test('old snapshots without account/source sections still parse, validate and no
   assert.equal('cookies' in normalized, false)
   assert.equal('userApi' in normalized, false)
   assert.equal('musicfree' in normalized, false)
-  // A missing new section on download is the existing missing_sections error.
+  // The planner reports missing sections; runWebDAV translates them to missing_sections.
   for (const section of ['cookies', 'userApi', 'musicfree']) {
-    assert.throws(() => plan.planSync('download', {}, parsed.data, {}, [section]), error => error?.code == 'missing_sections' && error.sections?.includes(section))
+    assert.deepEqual(plan.planSync('download', {}, parsed.data, {}, [section]).missing, [section])
   }
   // On sync without a baseline it is uploaded instead of blocking old snapshots.
   assert.deepEqual(plan.planSync('sync', { cookies: normalizeCookies({}) }, parsed.data, {}, ['cookies']).upload, ['cookies'])

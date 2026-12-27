@@ -795,7 +795,17 @@ test('ipcPolicy rejects legacy private webdav payloads and registers the new cus
   const rejected = (channel, params) => assert.throws(() => policy.assertIpcRequest(event, channel, params), undefined, channel)
 
   // Ordinary WebDAV operations only; the removed encrypted-sync payload is refused.
-  for (const op of ['test', 'upload', 'download', 'sync']) accepted('winMain_webdav_action', op)
+  for (const op of ['test', 'upload', 'download', 'sync', 'inspect']) accepted('winMain_webdav_action', op)
+  const digest = 'a'.repeat(64)
+  const resolveSection = section => ({
+    operation: 'resolve',
+    resolution: {
+      selection: { [section]: 'local' },
+      expected: { identity: digest, items: { [section]: { local: digest, remote: digest, remoteMissing: false } } },
+    },
+  })
+  for (const section of ['cookies', 'userApi', 'musicfree']) accepted('winMain_webdav_action', resolveSection(section))
+  rejected('winMain_webdav_action', resolveSection('unknown'))
   rejected('winMain_webdav_action', { direction: 'upload', subject: 'lx', passphrase: 'secret' })
   rejected('winMain_webdav_action', 'private-upload')
 

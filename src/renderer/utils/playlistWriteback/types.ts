@@ -34,6 +34,7 @@ export interface RemoteSession {
   ownerId: string
   capabilities: Capabilities
   read: () => Promise<Snapshot>
+  readForRefresh?: () => Promise<{ snapshot: Snapshot, songs: LX.Music.MusicInfo[] }>
   add: (tracks: Track[]) => Promise<void>
   remove: (tracks: Track[]) => Promise<void>
   rename: (name: string) => Promise<void>

@@ -7,11 +7,24 @@ import { APP_EVENT_NAMES, DATA_KEYS, DEFAULT_SETTING } from '@common/constants'
 import type { QmcStreamInput } from '@common/qmc'
 import { clearArtworkCache, getArtworkCacheSize } from './artworkStorage'
 import type { WindowState } from '@common/config'
+import type { QQLoginContext, QQLoginSnapshot } from '@common/qqWebCookie'
 
 type RemoveListener = () => void
 
-export const runWebDAV = async(operation: LX.WebDAV.Operation) => rendererInvoke<LX.WebDAV.Operation, LX.WebDAV.Result>(WIN_MAIN_RENDERER_EVENT_NAME.webdav_action, operation)
+export const runWebDAV = async(operation: LX.WebDAV.Operation, resolution?: LX.WebDAV.Resolution, skipDownloadRestore = false, testConfig?: LX.WebDAV.ConnectionConfig) => {
+  let request: LX.WebDAV.Request
+  if (operation === 'resolve') {
+    if (!resolution) throw new Error('WEBDAV_INVALID_CONFIG')
+    request = { operation, resolution, skipDownloadRestore }
+  } else if (operation === 'test' && testConfig) {
+    request = { operation, config: testConfig }
+  } else {
+    request = operation === 'sync' && skipDownloadRestore ? { operation, skipDownloadRestore: true } : operation
+  }
+  return rendererInvoke<LX.WebDAV.Request, LX.WebDAV.Result>(WIN_MAIN_RENDERER_EVENT_NAME.webdav_action, request)
+}
 export const getWebDAVLastResult = async() => rendererInvoke<LX.WebDAV.Result | null>(WIN_MAIN_RENDERER_EVENT_NAME.webdav_last_result)
+export const readWebDAVSourceBackup = async(draft?: LX.WebDAV.ConnectionConfig) => rendererInvoke<LX.WebDAV.ConnectionConfig | undefined, string>(WIN_MAIN_RENDERER_EVENT_NAME.webdav_read_source_backup, draft)
 
 export const getSetting = async() => {
   return rendererInvoke<LX.AppSetting>(CMMON_EVENT_NAME.get_app_setting)
@@ -24,6 +37,14 @@ export const onSettingChanged = (listener: LX.IpcRendererEventListenerParams<Par
   return () => {
     rendererOff(WIN_MAIN_RENDERER_EVENT_NAME.on_config_change, listener)
   }
+}
+
+export const getQQLoginContext = async() => rendererInvoke<QQLoginContext>(WIN_MAIN_RENDERER_EVENT_NAME.qq_login_status)
+export const reportQQAuthFailure = async(context: Pick<QQLoginContext, 'version' | 'cookieTag'>) =>
+  rendererInvoke<typeof context, QQLoginContext | null>(WIN_MAIN_RENDERER_EVENT_NAME.qq_login_auth_failed, context)
+export const onQQLoginChanged = (listener: LX.IpcRendererEventListenerParams<QQLoginSnapshot>): RemoveListener => {
+  rendererOn(WIN_MAIN_RENDERER_EVENT_NAME.qq_login_changed, listener)
+  return () => { rendererOff(WIN_MAIN_RENDERER_EVENT_NAME.qq_login_changed, listener) }
 }
 
 export interface CookieLoginResult {

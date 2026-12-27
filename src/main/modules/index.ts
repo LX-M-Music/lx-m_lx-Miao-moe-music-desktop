@@ -7,6 +7,7 @@ import registerWinLyric from './winLyric'
 import registerMiniPlayer from './winMiniPlayer'
 import registerCommonRenderers from './commonRenderers'
 import registerQmc from './qmc'
+import registerQQAccount from './qqAccount'
 
 let isRegistered = false
 export default () => {
@@ -15,6 +16,7 @@ export default () => {
   registerQmc()
   registerCommonRenderers()
   registerWinMain()
+  registerQQAccount()
   registerHotKey()
   registerTray()
   registerAppMenu()

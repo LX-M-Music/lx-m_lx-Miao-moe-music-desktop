@@ -6,6 +6,12 @@ Project versioning adheres to [Semantic Versioning](http://semver.org/).
 Commit convention is based on [Conventional Commits](http://conventionalcommits.org).
 Change log format is based on [Keep a Changelog](http://keepachangelog.com/).
 
+## [2.11.4] - 2026-12-28
+
+- 合入上游 2.12.0 的 QQ 音乐登录、歌单与音源管理更新，保留本地分平台音源配置。
+- WebDAV 同步支持查看差异；歌单仅在一端被删除时，需要确认后再处理。
+- 完善音质识别和下载文件大小校验。
+
 ## [2.11.3] - 2026-12-27
 
 ### 歌曲列表与封面

@@ -50,6 +50,11 @@ dd
         option(value="temp") {{ $t('setting__source_none') }}
         option(v-for="api in userApi.list" :key="api.id" :value="api.id") {{ api.name }} {{ api.version || '' }}
       span(v-if="item.status" role="status") {{ item.status }}
+    .gap-top(v-for="item in removableSources" :key="item.id" :class="$style.sourceRow")
+      span {{ item.name }} {{ item.version || '' }}
+      button(type="button" :class="$style.sourceDelete" :disabled="removingSource" :aria-label="$t('user_api__remove_inline_title') + ': ' + item.name" @click.stop="handleRemoveSource(item)")
+        svg(viewBox="0 0 212.982 212.982" aria-hidden="true")
+          use(xlink:href="#icon-delete")
     .p.gap-top.setting-actions
       base-btn.btn(min @click="isShowUserApiModal = true") {{ $t('setting__basic_source_user_api_btn') }}
       base-btn.btn(min data-open-source-updates @click="isShowUserApiUpdatesModal = true") 自定义音源更新
@@ -114,8 +119,9 @@ import { computed, ref, watch, reactive, shallowReactive } from '@common/utils/v
 import { userApi, themeId, themeInfo } from '@renderer/store'
 import { langList, useI18n } from '@root/lang'
 import { saveTheme, showSelectDialog } from '@renderer/utils/ipc'
-import { platforms, selectedApi } from '@common/sourceRoutes'
-import { providerStatus } from '@renderer/core/apiSource'
+import { activeIds, platforms, selectedApi } from '@common/sourceRoutes'
+import { isLoadBalanceApiSelected } from '@common/downloadLoadBalance'
+import { providerStatus, removeLxSource } from '@renderer/core/apiSource'
 import { SOURCE_NAME } from '@renderer/utils/cookieManager'
 import { useTimeout } from '@renderer/core/player/timeoutStop'
 import { dialog } from '@renderer/plugins/Dialog'
@@ -352,6 +358,29 @@ export default {
       }
       return { id, name: id === 'local' ? t('setting__source_local') : SOURCE_NAME[id], selected, accountFirst, status }
     }))
+    const removableSources = computed(() => {
+      const active = activeIds(appSetting)
+      return userApi.list.filter(api => !active.includes(api.id) && !isLoadBalanceApiSelected(appSetting, api.id))
+    })
+    const removingSource = ref(false)
+    const handleRemoveSource = async(item) => {
+      if (removingSource.value || !removableSources.value.includes(item)) return
+      removingSource.value = true
+      try {
+        const message = [
+          t('user_api__remove_inline_title'),
+          t('user_api__remove_inline_question').replace('{name}', () => item.name),
+        ].join('\n\n')
+        if (await dialog.confirm({ message, confirmButtonText: t('user_api__remove_inline_button') }) &&
+          removableSources.value.includes(item)) {
+          await removeLxSource(item.id)
+        }
+      } catch (error) {
+        await dialog({ message: formatError(error, '', 'SOURCE_OPERATION_FAILED') })
+      } finally {
+        removingSource.value = false
+      }
+    }
 
     const sourceNameTypes = computed(() => {
       return [
@@ -399,6 +428,9 @@ export default {
       timeLabel,
       apiSources,
       userApi,
+      removableSources,
+      removingSource,
+      handleRemoveSource,
       isShowUserApiModal,
       isShowUserApiUpdatesModal,
       isShowQualityCheckModal,
@@ -608,6 +640,36 @@ export default {
     &:disabled { opacity: .45; cursor: not-allowed; filter: grayscale(1); }
   }
   span { color: var(--color-500); font-size: 12px; }
+}
+.sourceDelete {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  margin-left: 2px;
+  padding: 0;
+  vertical-align: middle;
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-sm);
+  color: var(--color-500);
+  cursor: pointer;
+  line-height: 0;
+
+  svg {
+    width: 11px;
+    height: 11px;
+  }
+
+  &:not(:disabled):hover { background-color: var(--color-button-background-hover); }
+  &:not(:disabled):active { background-color: var(--color-button-background-active); }
+  &:focus-visible { box-shadow: var(--focus-ring); }
+  &:disabled {
+    opacity: .5;
+    cursor: default;
+  }
 }
 
 </style>
