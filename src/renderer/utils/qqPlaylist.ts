@@ -1,5 +1,15 @@
 import { WritebackError } from './playlistWriteback/types'
 
+// JSON booleans, null and whitespace must never be coerced to a confirmed zero.
+export const qqSongCount = (value: unknown) => {
+  if (value == null || value === '') return
+  const count = typeof value === 'string' && /^\d+$/.test(value) ? Number(value) : value
+  if (typeof count !== 'number' || !Number.isSafeInteger(count) || count < 0) throw new WritebackError('incomplete')
+  return count
+}
+
+export const qqHasMore = (value: unknown) => value != null && !!value && value !== '0'
+
 export const qqPlaylistId = (value: unknown) => {
   const id = typeof value === 'string' && /^\d+$/.test(value) ? Number(value) : value
   if (typeof id !== 'number' || !Number.isSafeInteger(id) || id <= 0) throw new WritebackError('identity')
@@ -33,8 +43,8 @@ export const readQQPlaylist = async(
       if (receivedTid != null && String(receivedTid) !== '0' && qqPlaylistId(receivedTid) !== tid) throw new WritebackError('owner')
       name = String(info.title ?? info.dirName ?? info.name ?? '')
     }
-    const pageTotal = data.total_song_num == null || data.total_song_num === '' ? NaN : Number(data.total_song_num)
-    if (!Number.isSafeInteger(pageTotal) || pageTotal < 0 || (total !== undefined && total !== pageTotal)) throw new WritebackError('incomplete')
+    const pageTotal = qqSongCount(data.total_song_num)
+    if (pageTotal === undefined || (total !== undefined && total !== pageTotal)) throw new WritebackError('incomplete')
     total = pageTotal
     for (const song of data.songlist) {
       const mid = song?.mid ?? song?.songmid
@@ -42,8 +52,7 @@ export const readQQPlaylist = async(
       seenMids.add(mid)
     }
     songs.push(...data.songlist)
-    const more = data.hasmore != null && !!data.hasmore && data.hasmore !== '0'
-    if (!more) {
+    if (!qqHasMore(data.hasmore)) {
       if (songs.length !== total || (ownership && (directory == null || !name))) throw new WritebackError('incomplete')
       return { directory, name, songs, total }
     }

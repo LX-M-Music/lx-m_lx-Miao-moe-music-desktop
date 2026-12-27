@@ -59,9 +59,9 @@ export const getWebDAVLastResult = async(): Promise<LX.WebDAV.Result | null> => 
       cookieConflicts = getCookieConflicts(targets.cookies)
       if (cookieConflicts.length) {
         items.cookies = cookieConflictVersion(cookieConflicts, hash([targets.cookies, settings['sync.webdav.password']]))
-        result ??= { operation: 'sync', success: false, error: 'conflict', time: Date.now(), uploaded: [], downloaded: [] }
       } else delete items.cookies
     }
+    if (Object.keys(items).length) result ??= { operation: 'sync', success: false, error: 'conflict', time: 0, uploaded: [], downloaded: [] }
     return result ? { ...result, conflictSnapshot: { identity, items, ...(cookieConflicts?.length ? { cookieConflicts } : {}) } } : null
   } catch { return result }
 }
@@ -446,7 +446,29 @@ export const runWebDAV = async(operation: LX.WebDAV.Operation, resolution?: LX.W
       const captured = await global.lx.worker.dbService.webdavRead(sections, playlistWrite ? playlistTarget : undefined)
       const raw = { ...captured.data, ...(sections.includes('settings') ? { settings } : {}) }
       const sharedRaw = raw.playlists ? { ...raw, playlists: sharedPlaylistData(raw.playlists) } : raw
-      validateData(sharedRaw, sections)
+      const validSection = (data: LX.WebDAV.Data, section: LX.WebDAV.Section) => {
+        try {
+          validateData(data, [section])
+          return true
+        } catch (error) {
+          if (manual) throw error
+          recordError(result, error, [section])
+          return false
+        }
+      }
+      const retainValid = <T extends LX.WebDAV.Section>(items: T[], data: LX.WebDAV.Data, alreadyValidated = new Set<LX.WebDAV.Section>()) => {
+        const valid = items.filter(section => alreadyValidated.has(section) || validSection(data, section))
+        // Only the paired download categories depend on each other while migrating a task to history.
+        if (downloadSections.every(section => configuredSections.includes(section)) &&
+          !downloadSections.every(section => valid.some(item => item === section))) {
+          for (const section of valid.filter(isDownloadSection)) recordError(result, new WebDAVError('invalid_data', [section]), [section])
+          return valid.filter(section => !isDownloadSection(section))
+        }
+        return valid
+      }
+      sections = retainValid(sections, sharedRaw)
+      primarySections = primarySections.filter(section => sections.includes(section))
+      syncPlaylists = sections.includes('playlists')
       const local = normalizeData(sharedRaw, sections)
       if (local.settings) {
         local.settings = filterIgnoredSettings(local.settings, ignored)
@@ -487,8 +509,8 @@ export const runWebDAV = async(operation: LX.WebDAV.Operation, resolution?: LX.W
           remote = remoteFile.unchanged && cached ? cached.snapshot : remoteFile.content == null ? remote : parseSnapshot(remoteFile.content)
           normalized = remoteFile.unchanged && cached ? cached.normalized : {}
           validated = remoteFile.unchanged && cached ? cached.validated : new Set<LX.WebDAV.Section>()
+          primarySections = retainValid(primarySections, remote.data, validated)
           const unchecked = primarySections.filter(section => !validated.has(section))
-          validateData(remote.data, unchecked)
           Object.assign(normalized, normalizeData(remote.data, unchecked))
           for (const section of unchecked) validated.add(section)
           cached = { identity: cacheIdentity, file: remoteFile, snapshot: remote, normalized, validated, hashes: remoteFile.unchanged && cached ? cached.hashes : {} }

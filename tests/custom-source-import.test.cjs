@@ -11,6 +11,7 @@ const fixture = (lxCount = 0, musicFreeError) => {
   const userApi = { list: Array.from({ length: lxCount }, (_, index) => ({ id: `lx-${index}` })) }
   const load = loader({
     '@common/utils': { log: {} },
+    '@common/utils/errorMessage': { errorText: (_key, fallback) => fallback },
     'electron-log/node': {},
     '@renderer/store': { userApi },
     '@renderer/utils/ipc': { importUserApi: async script => {
@@ -94,4 +95,16 @@ test('failed MusicFree inspection never falls back to LX and invalid files do no
   for (const script of ['', ' '.repeat(10), '中'.repeat(2 * 1024 * 1024 / 3 + 1)]) await assert.rejects(importCustomSource({ script }), /SOURCE_IMPORT_INVALID/)
   assert.deepEqual(calls.map(call => call.type), ['musicfree'])
   assert.equal(userApi.list.length, 0)
+})
+
+test('empty or damaged named LX-X backups do not enter the MusicFree importer', async t => {
+  const { importLocalCustomSource, calls } = fixture()
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'lx-source-import-'))
+  t.after(() => fs.rm(dir, { recursive: true, force: true }))
+  const file = path.join(dir, 'user_apis.json')
+  await fs.writeFile(file, JSON.stringify({ version: '2', lastModified: 1, data: { list: [], scripts: {} } }))
+  assert.deepEqual(await importLocalCustomSource(file), { imported: [], errors: ['备份中没有音源'] })
+  await fs.writeFile(file, '{bad')
+  await assert.rejects(importLocalCustomSource(file), /SOURCE_BACKUP_INVALID/)
+  assert.equal(calls.length, 0)
 })

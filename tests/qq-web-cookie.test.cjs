@@ -181,6 +181,7 @@ test('due renewal checks the old key only after a definite business failure', as
     ['declined', 'invalid', 'expired'],
     ['declined', 'unknown', 'unverified'],
     ['unknown', 'invalid', 'unverified'],
+    ['mismatch', 'valid', 'unverified'],
   ]) {
     const calls = []
     const before = timeCookie(-50 * 3600_000)

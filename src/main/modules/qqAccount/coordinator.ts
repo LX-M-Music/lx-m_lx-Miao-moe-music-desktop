@@ -124,6 +124,7 @@ export const createQQAccountCoordinator = (deps: Dependencies) => {
           if (!stillCurrent(before)) return false
         }
         if (result === 'unknown' && verification === 'invalid') verification = 'unknown'
+        if (result === 'mismatch') verification = 'mismatch'
         if (typeof result !== 'string') {
           const candidate = result.cookie
           const proof = context && deps.verifyProof
@@ -131,6 +132,7 @@ export const createQQAccountCoordinator = (deps: Dependencies) => {
             : { result: await verify(candidate), accountId: undefined }
           const nextIdentity = proof.result
           if (!stillCurrent(before)) return false
+          if (nextIdentity === 'mismatch') verification = 'mismatch'
           if (nextIdentity === 'unknown' && candidate !== before.cookie) {
             // The server may already have invalidated the old key. Keep rechecking the candidate after transient errors.
             // eslint-disable-next-line require-atomic-updates -- stillCurrent() guards this exact version and cookie.

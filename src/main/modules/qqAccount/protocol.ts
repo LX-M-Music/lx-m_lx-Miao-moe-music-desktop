@@ -4,7 +4,7 @@ import { hasQQCookieValue, mergeQQWebCookie, parseQQWebCookie } from '@common/qq
 import { hasQQLoginRejection, QQ_WEB_CGI_URL, qqWebHeaders } from '@common/qqWebProtocol'
 
 export type QQIdentityResult = 'valid' | 'invalid' | 'mismatch' | 'unknown'
-export type QQRenewalResult = { cookie: string } | 'declined' | 'unknown'
+export type QQRenewalResult = { cookie: string } | 'declined' | 'mismatch' | 'unknown'
 type QQCredential = ReturnType<typeof parseQQWebCookie>
 const maxRequestTime = 30_000
 
@@ -112,8 +112,8 @@ export const renewQQWebCookie = async(cookie: string): Promise<QQRenewalResult> 
   if (statusCode === 401 || (statusCode === 200 && code !== undefined && code !== 0)) return 'declined'
   if (statusCode !== 200 || body?.code !== 0 || result?.code !== 0 || typeof data?.musickey !== 'string' || !hasQQCookieValue(data.musickey.trim()) || data.musickey.trim() === '0' || data.musickey.includes(';')) return 'unknown'
   const suppliedId = data.str_musicid ?? data.musicid
-  if (suppliedId != null && !matchingId(suppliedId, accountId)) return 'unknown'
-  if (typeof data.openid === 'string' && data.openid && data.openid !== get('psrf_qqopenid')) return 'unknown'
+  if (suppliedId != null && !matchingId(suppliedId, accountId)) return 'mismatch'
+  if (typeof data.openid === 'string' && data.openid && data.openid !== get('psrf_qqopenid')) return 'mismatch'
   const created = positiveInt(data.musickeyCreateTime)
   const lifetime = positiveInt(data.keyExpiresIn ?? data.key_expires_in)
   const renewedKey = data.musickey.trim() !== credential.key || (created > 0 && created !== positiveInt(get('psrf_musickey_createtime')))

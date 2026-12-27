@@ -111,7 +111,7 @@ export const planPlaylists = ({
     }] : undefined
   const conflict = decision ? !!details || decision.action === 'review' :
     direction === 'conflict' || (!manual && pendingConflict && hashes.local !== hashes.remote) ||
-    (!manual && !base && direction === 'download' && !!remote && removesPlaylistsOrSongs(local, remote))
+    (!manual && !base && !!remote && (direction === 'download' ? removesPlaylistsOrSongs(local, remote) : direction === 'upload' && removesPlaylistsOrSongs(remote, local)))
 
   const execution = (side: Direction, merged?: Lists, isMerge = false, ancestor?: PlaylistWrite): PlaylistExecution | undefined => {
     const content = merged ?? (side === 'upload' ? local : remote)

@@ -1,4 +1,8 @@
 {
+  "user_api__backup_missing_script": "Source script missing from backup",
+  "user_api__backup_unnamed": "Unnamed source",
+  "user_api__backup_empty": "The backup contains no sources.",
+  "user_api__backup_invalid": "No valid LX-X source backup found. Check the file format.",
   "user_api__formats": "Import LX sources, MusicFree JS plugins or JSON subscriptions. The format is detected automatically. Enabled MusicFree sources appear in Search.",
   "user_api__imported": "Imported or updated {count} custom source(s)",
   "musicfree__no_search": "This plugin does not provide song search and is not shown in Search.",

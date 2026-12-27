@@ -2,7 +2,7 @@ import { readKugouCredential } from '@common/webdavCookie'
 import { parseQQWebCookie, qqWebRequestCookie } from '@common/qqWebCookie'
 import { buildQQPlaylistBody, hasQQLoginRejection, QQ_WEB_CGI_URL, qqWebHeaders } from '@common/qqWebProtocol'
 import { QQAuthenticationError, withQQReadOnlyRetry } from './qqAccount'
-import { qqPlaylistId, readQQPlaylist } from './qqPlaylist'
+import { qqHasMore, qqPlaylistId, qqSongCount, readQQPlaylist } from './qqPlaylist'
 import { getQQLoginContext } from './ipc'
 import { errorForTransport } from '@common/utils/errorMessage'
 import {
@@ -179,11 +179,11 @@ const getTxSongs = async(cookie: string, id: string, beforeSend: () => Promise<v
   const detail = body?.cdlist?.[0]
   const songs = detail?.songlist
   if (body?.code !== 0 || (body?.subcode != null && body.subcode !== 0) || !Array.isArray(songs)) throw new Error('tx: failed to load playlist songs')
-  const declared = detail.total_song_num ?? detail.songnum
-  const total = declared == null || declared === '' ? NaN : Number(declared)
-  const hasTotal = Number.isSafeInteger(total) && total >= 0
-  if (hasTotal && total < songs.length) throw new Error('tx: inconsistent playlist count')
-  if (hasTotal ? total === songs.length : songs.length < 1000) {
+  const total = qqSongCount(detail.total_song_num ?? detail.songnum)
+  const more = qqHasMore(detail.hasmore)
+  if (total != null && (total < songs.length || (more && total === songs.length))) throw new Error('tx: inconsistent playlist count')
+  // An empty legacy page without a count needs confirmation before replacing any local songs.
+  if (!more && (total != null ? total === songs.length : songs.length > 0 && songs.length < 1000)) {
     return filterQQPlaylistSongs(songs)
   }
   const { accountId, key, platform, identityUncertain } = parseQQWebCookie(cookie)
@@ -193,7 +193,7 @@ const getTxSongs = async(cookie: string, id: string, beforeSend: () => Promise<v
     await beforeSend()
     return fetchQQPlaylistPage(cookie, accountId, key, platform === 'wechat' ? 1 : 2, param, () => new Error('tx: failed to load playlist songs'))
   })
-  if (fullSongs.length < (hasTotal ? total : songs.length)) throw new Error('tx: inconsistent playlist count')
+  if (fullSongs.length < (total ?? songs.length)) throw new Error('tx: inconsistent playlist count')
   return filterQQPlaylistSongs(fullSongs)
 }
 

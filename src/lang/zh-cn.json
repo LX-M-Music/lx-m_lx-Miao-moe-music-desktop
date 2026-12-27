@@ -1,4 +1,8 @@
 {
+  "user_api__backup_missing_script": "备份缺少音源脚本",
+  "user_api__backup_unnamed": "未命名音源",
+  "user_api__backup_empty": "备份中没有音源。",
+  "user_api__backup_invalid": "未找到有效的 LX-X 音源备份，请检查文件格式。",
   "user_api__formats": "支持 LX 自定义源、MusicFree JS 插件和 JSON 订阅，导入时自动识别格式。MusicFree 音源启用后会加入搜索平台。",
   "user_api__imported": "已导入或更新 {count} 个自定义源",
   "musicfree__no_search": "此插件没有提供歌曲搜索，暂不显示在搜索平台中。",

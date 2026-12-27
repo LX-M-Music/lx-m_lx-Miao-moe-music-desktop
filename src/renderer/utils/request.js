@@ -249,7 +249,7 @@ const fetchData = async(url, method, {
   try {
     throwIfRequestCancelled(signal)
     // console.log(url, options)
-    if (debugRequest) console.log('---start---', url)
+    if (debugRequest && !options.sensitive) console.log('---start---', url)
     headers = Object.assign({}, headers)
     if (headers[bHh]) {
       const path = url.replace(/^https?:\/\/[\w.:]+\//, '/')

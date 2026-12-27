@@ -2178,3 +2178,37 @@ test('upstream backup rotation: preserves the previous two overwritten local sna
   assert.deepEqual(playlistIds(f.stores.get('webdav-local-backup-1').data.playlists), ['2'])
   assert.deepEqual(playlistIds(f.stores.get('webdav-local-backup-2').data.playlists), before)
 })
+
+test('malformed download item does not affect unrelated synchronization or overwrite the raw cloud data', async t => {
+  const f = await fixture(t, ['downloadHistory', 'downloadTasks', 'dislike'])
+  assert.equal((await f.run('upload')).success, true)
+  const before = structuredClone(f.local.downloads)
+  const baseline = structuredClone(f.stores.get('webdav').baseline.data)
+  const saved = JSON.parse(f.dav.files.get(f.dav.file)).data
+  const invalid = [{ invalid: true }]
+  saved.downloadTasks = invalid
+  saved.downloadHistory = [task('other', true)]
+  f.local.dislike = 'Changed only locally'
+  f.dav.seed(saved)
+  const partial = await f.run('sync')
+  assert.equal(partial.success, false)
+  assert.deepEqual(partial.uploaded, ['dislike'])
+  assert.deepEqual(f.local.downloads, before)
+  assert.deepEqual(JSON.parse(f.dav.files.get(f.dav.file)).data.downloadTasks, invalid)
+  assert.deepEqual(f.stores.get('webdav').baseline.data.downloadHistory, baseline.downloadHistory)
+  const retry = await f.run('sync')
+  assert.deepEqual(retry.uploaded, [])
+  assert.deepEqual(retry.downloaded, [])
+})
+
+test('pending ordinary conflict is returned without a last result', async t => {
+  const f = await fixture(t, ['dislike'])
+  f.dav.seed({ dislike: 'different cloud' })
+  const conflict = await f.run('sync')
+  assert.equal(conflict.error, 'conflict')
+  delete f.stores.get('webdav-status').lastResult
+  delete f.stores.get('webdav').lastResult
+  const result = await f.restart().getWebDAVLastResult()
+  assert.equal(result.time, 0)
+  assert.deepEqual(Object.keys(result.conflictSnapshot.items), ['dislike'])
+})

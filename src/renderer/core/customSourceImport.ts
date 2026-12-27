@@ -1,5 +1,6 @@
 import { MAX_BACKUP_FILE, validateJsonTree } from '@common/backup'
-import { readFileLimited, readLxConfigFile } from '@common/utils/nodejs'
+import { errorText } from '@common/utils/errorMessage'
+import { basename, readFileLimited, readLxConfigFile } from '@common/utils/nodejs'
 import { importUserApi } from '@renderer/utils/ipc'
 import { userApi } from '@renderer/store'
 import { importMusicFree } from '@renderer/store/musicFree'
@@ -40,17 +41,21 @@ export const importCustomSource = async(input: { script: string, url?: string })
 const isRecord = (value: unknown): value is Record<string, unknown> => value != null && typeof value === 'object' && !Array.isArray(value)
 
 const importLxSourceBackup = async(data: unknown): Promise<CustomSourceImportResult> => {
-  if (!isRecord(data) || !Array.isArray(data.list) || !isRecord(data.scripts)) throw new Error('SOURCE_BACKUP_INVALID: 未找到有效的 LX-X 歌源备份')
+  if (!isRecord(data) || !Array.isArray(data.list) || !isRecord(data.scripts)) {
+    throw new Error('[SOURCE_BACKUP_INVALID] ' + errorText('user_api__backup_invalid', '未找到有效的 LX-X 音源备份'))
+  }
+  if (!data.list.length) return { imported: [], errors: [errorText('user_api__backup_empty', '备份中没有音源')] }
   const imported: string[] = []
   const errors: string[] = []
   for (const entry of data.list) {
-    const name = isRecord(entry) && typeof entry.name === 'string' ? entry.name : '未命名歌源'
+    const name = isRecord(entry) && typeof entry.name === 'string' && entry.name ? entry.name : errorText('user_api__backup_unnamed', '未命名音源')
     try {
       const id = isRecord(entry) ? entry.id : null
-      const script = typeof id === 'string' && Object.hasOwn(data.scripts, id) ? data.scripts[id] : null
-      if (typeof script !== 'string') throw new Error('备份缺少歌源脚本')
+      if (typeof id !== 'string' || !Object.hasOwn(data.scripts, id) || typeof data.scripts[id] !== 'string') {
+        throw new Error(errorText('user_api__backup_missing_script', '备份缺少歌源脚本'))
+      }
       // Reimport through LX to derive desktop IDs and leave the current source selected.
-      imported.push(await importLxScript(normalizeScript(script)))
+      imported.push(await importLxScript(normalizeScript(data.scripts[id])))
     } catch (error) { errors.push(`${name}: ${error instanceof Error ? error.message : String(error)}`) }
   }
   return { imported, errors }
@@ -74,7 +79,7 @@ export const importLocalCustomSource = async(filePath: string): Promise<CustomSo
   const script = (await readFileLimited(filePath, path.endsWith('.json') ? MAX_BACKUP_FILE : MAX_SCRIPT_BYTES)).toString('utf8')
   if (path.endsWith('.json')) {
     const backup = parseWebDAVSourceBackup(script)
-    if (backup) return importLxSourceBackup(backup)
+    if (backup != null || basename(path) === 'user_apis.json') return importLxSourceBackup(backup)
   }
   return importCustomSource({ script })
 }
