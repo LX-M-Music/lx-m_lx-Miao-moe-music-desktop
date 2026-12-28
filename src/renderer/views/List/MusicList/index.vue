@@ -38,6 +38,7 @@
           </div>
           <div class="list-item-cell name" :aria-label="item.name" style="flex: 0 0 var(--music-column-name);" data-music-cell="name">
             <span class="select name">{{ item.name }}</span>
+            <SongQualityBadge :song="item" />
             <span v-if="isShowSource" class="no-select label-source">{{ item.source }}</span>
           </div>
           <div class="list-item-cell" style="flex: 0 0 var(--music-column-singer);" data-music-cell="singer">
@@ -92,6 +93,7 @@
           </div>
           <div class="list-item-cell name" style="flex: 0 0 var(--music-column-name);" data-music-cell="name">
             <span class="select name" :aria-label="item.name">{{ item.name }}</span>
+            <SongQualityBadge :song="item" />
             <span v-if="isShowSource" class="no-select label-source">{{ item.source }}</span>
           </div>
           <div class="list-item-cell" style="flex: 0 0 var(--music-column-singer);" data-music-cell="singer">
@@ -149,6 +151,7 @@ import { computed, ref, watch, nextTick } from '@common/utils/vueTools'
 import { clipboardWriteText } from '@common/utils/electron'
 import { assertApiSupport } from '@renderer/store/utils'
 import SearchBar from './components/SearchBar.vue'
+import SongQualityBadge from '@renderer/components/common/SongQualityBadge.vue'
 import MusicToggleModal from './components/MusicToggleModal.vue'
 import useListInfo from './useListInfo'
 import useList from './useList'
@@ -172,6 +175,7 @@ import useEntityDetailNavigation from '@renderer/utils/compositions/useEntityDet
 export default {
   name: 'MusicList',
   components: {
+    SongQualityBadge,
     SearchBar,
     MusicToggleModal,
     AudioTagEditorModal,

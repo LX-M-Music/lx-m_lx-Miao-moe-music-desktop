@@ -259,6 +259,9 @@ export default {
     }
     button {
       flex: none;
+      display: flex;
+      align-items: center;
+      justify-content: center;
       border: none;
       // background-color: @color-search-form-background;
       background-color: transparent;

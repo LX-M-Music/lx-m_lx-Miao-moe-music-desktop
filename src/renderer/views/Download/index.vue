@@ -39,9 +39,10 @@
             </div>
             <div class="list-item-cell" style="flex: 0 0 var(--music-column-progress);" data-music-cell="progress">{{ item.total > 0 || item.isComplate ? `${Math.max(0, item.progress)}%` : $t('download__downloaded_size', { size: sizeFormate(item.downloaded) }) }}<span v-if="item.status == downloadStatus.RUN && item.speed"> - {{ item.speed }}/s</span></div>
             <div class="list-item-cell" style="flex: 0 0 var(--music-column-status);" :aria-label="item.statusText" data-music-cell="status">{{ item.statusText }}</div>
-            <div class="list-item-cell" style="flex: 0 0 var(--music-column-quality);" data-music-cell="quality">{{ getTypeName(item.metadata.quality) }}</div>
+            <div class="list-item-cell" style="flex: 0 0 var(--music-column-quality);" :aria-label="getTypeName(item)" data-music-cell="quality">{{ getTypeName(item) }}</div>
             <div class="list-item-cell" style="flex: 0 0 var(--music-column-action); padding-left: 0; padding-right: 0;" data-music-cell="action">
               <material-list-buttons
+                :class="$style.actions"
                 :index="index" :download-btn="false" :file-btn="item.audioDownloaded || item.status != downloadStatus.ERROR" remove-btn="remove-btn"
                 :start-btn="!item.isComplate && item.status != downloadStatus.WAITING && (item.status != downloadStatus.RUN)"
                 :pause-btn="!item.isComplate && (item.status == downloadStatus.RUN || item.status == downloadStatus.WAITING)"
@@ -84,6 +85,7 @@ import { sizeFormate } from '@renderer/utils'
 import { retryFailedDownloads } from '@renderer/store/download/action'
 import { downloadFailureKinds } from '@common/utils/download/errors'
 import { formatDownloadFileName } from '@common/utils/download/fileName'
+import { qualityLabel } from '@renderer/components/common/downloadQuality'
 import TagEditorModal from '@renderer/components/common/AudioTagEditorModal.vue'
 
 export default {
@@ -224,20 +226,7 @@ export default {
         : formatDownloadFileName(appSetting['download.fileName'], metadata.musicInfo, metadata.quality, metadata.ext ?? 'mp3')
       return name.replace(/\.[^.]+$/, '')
     }
-    const getTypeName = (quality) => {
-      switch (quality) {
-        case 'flac24bit':
-          return 'FLAC 24Bit'
-        case 'hires':
-          return 'HIRES'
-        case 'atmos':
-          return 'ATMOS'
-        case 'master':
-          return 'MASTER'
-        default:
-          return quality?.toUpperCase()
-      }
-    }
+    const getTypeName = ({ metadata }) => qualityLabel(metadata.quality, metadata.musicInfo.source)
     return {
       columnLayout,
       listRef,
@@ -296,6 +285,23 @@ export default {
   :global(.list-item) {
     &.active {
       color: var(--color-button-font);
+    }
+  }
+
+  .actions {
+    display: flex;
+    gap: 2px;
+    transform: none;
+
+    button {
+      flex: 0 1 30px;
+      min-width: 0;
+      margin-right: 0;
+      padding-inline: 0;
+
+      svg {
+        max-width: 100%;
+      }
     }
   }
 }

@@ -55,7 +55,8 @@ export const createUpdateStatement = () => {
   const db = getDB()
   return db.prepare<[LX.DBService.DownloadMusicInfo]>(`
     UPDATE "main"."download_list"
-    SET "isComplate"=@isComplate, "status"=@status, "statusText"=@statusText, "progress_downloaded"=@progress_downloaded, "progress_total"=@progress_total, "url"=@url, "filePath"=@filePath, "fileName"=@fileName, "taskOptions"=@taskOptions
+    SET "isComplate"=@isComplate, "status"=@status, "statusText"=@statusText, "progress_downloaded"=@progress_downloaded, "progress_total"=@progress_total,
+        "url"=@url, "filePath"=@filePath, "fileName"=@fileName, "quality"=@quality, "ext"=@ext, "musicInfo"=@musicInfo, "taskOptions"=@taskOptions
     WHERE "id"=@id`)
 }
 

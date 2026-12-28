@@ -1,9 +1,10 @@
 import { isMusicFreeSource } from '@common/musicFree'
 import { getLoadBalanceSourceIds, isDownloadLoadBalanceEnabled, orderLoadBalancePoolByQuality } from '@common/downloadLoadBalance'
-import { loadBalanceProviderStatus } from '@renderer/core/apiSource'
+import { loadBalanceProviderStatus, providerStatus } from '@renderer/core/apiSource'
 import { createUserApiSourceApis } from '@renderer/core/userApiApis'
 import { QUALITYS } from '@common/constants'
 import { appSetting } from '@renderer/store/setting'
+import { checkedExtraTiers, userApi } from '@renderer/store'
 import { sendUserApiRequest } from '@renderer/utils/ipc'
 import { toOldMusicInfo } from '@renderer/utils'
 import { awaitRequest, throwIfRequestCancelled, withRequestDeadline } from '@renderer/utils/requestContext'
@@ -18,6 +19,20 @@ export interface DownloadLoadBalanceSource {
 const apisCache = new Map<string, { status: LX.UserApi.UserApiStatus, apis: any }>()
 const cursors = new Map<string, number>()
 const PER_SOURCE_TIMEOUT = 10000
+
+// 与 requestOtherCustomSourceMusicUrl 一致：备用源也能提供同平台的精确档位。
+export const getDownloadTiers = (source: LX.Source, active: LX.Quality[] = []) => {
+  if (isMusicFreeSource(source)) return active
+  const tiers = new Set(active)
+  const api = userApi.apis[source]
+  if (api) for (const type of checkedExtraTiers.get(api) ?? []) tiers.add(type)
+  for (const status of [...providerStatus.values(), ...loadBalanceProviderStatus.values()]) {
+    const info = status.status && status.apiInfo?.sources?.[source]
+    if (!info || info.type !== 'music' || !info.actions?.includes('musicUrl')) continue
+    for (const type of info.qualitys ?? []) tiers.add(type)
+  }
+  return [...tiers]
+}
 
 /**
  * Sources currently eligible for download load balancing on one platform:
@@ -68,9 +83,10 @@ const qualityRank = (quality: string) => {
  * requested quality first. Sources only able to degrade are visited after every
  * full-quality peer failed. Returns the URL plus the quality actually delivered.
  */
-export const getDownloadLoadBalanceResult = async({ musicInfo, quality }: {
+export const getDownloadLoadBalanceResult = async({ musicInfo, quality, exactQuality = false }: {
   musicInfo: LX.Music.MusicInfoOnline
   quality: LX.Quality
+  exactQuality?: boolean
 }): Promise<DownloadLoadBalanceResult | null> => {
   const pool = getDownloadLoadBalancePool(musicInfo.source)
   if (!pool.length) return null
@@ -110,6 +126,7 @@ export const getDownloadLoadBalanceResult = async({ musicInfo, quality }: {
     if (resolved && resolved.quality === quality) return finish(resolved, index)
     if (resolved && !degradedFallback) degradedFallback = { result: resolved, index }
   }
+  if (exactQuality) return null
 
   // Phase 2: explicit lower declared tiers across pool sources, highest tier first.
   // Every source at tier X is preferred over dropping down to tier X+1.

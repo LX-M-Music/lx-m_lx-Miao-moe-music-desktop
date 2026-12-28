@@ -3,7 +3,7 @@ export type DownloadFailureKind = typeof downloadFailureKinds[number]
 export const classifyDownloadError = (error: { code?: string, statusCode?: number, message?: string } = {}): DownloadFailureKind => {
   if (error.code === 'DOWNLOAD_SIZE_MISMATCH') return 'size'
   if (['DOWNLOAD_TASK_SIZE_LIMIT', 'DOWNLOAD_BATCH_SIZE_LIMIT'].includes(error.code ?? '')) return 'limit'
-  if (error.code === 'ERR_DOWNLOAD_URL') return 'url'
+  if (error.code === 'ERR_DOWNLOAD_URL' || error.code === 'DOWNLOAD_QUALITY_MISMATCH') return 'url'
   if (error.code === 'ETIMEDOUT' || /timeout/i.test(error.message ?? '')) return 'timeout'
   if (['ENOTFOUND', 'EAI_AGAIN', 'ECONNRESET', 'ECONNREFUSED', 'ENETUNREACH', 'ENETDOWN', 'EHOSTUNREACH', 'EPIPE'].includes(error.code ?? '')) return 'network'
   if (['EACCES', 'EPERM', 'EROFS'].includes(error.code ?? '')) return 'permission'

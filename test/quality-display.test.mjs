@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { getDownloadQualityOptions, getUnconfirmedQualities } from '../src/renderer/components/common/downloadQuality.js'
 
-test('declared source tiers are all offered and metadata only fills sizes', () => {
+test('combine both metadata indexes without inventing tiers', () => {
   const info = {
     meta: {
       qualitys: [{ type: '128k' }, { type: '320k' }],
@@ -11,16 +11,16 @@ test('declared source tiers are all offered and metadata only fills sizes', () =
   }
   const declared = ['hires', 'flac', '128k', '320k', 'atmos', 'atmos']
   const options = getDownloadQualityOptions(info, declared)
-  assert.deepEqual(options.map(item => item.type), ['128k', '320k', 'flac', 'hires', 'atmos'])
-  assert.deepEqual(options.map(item => item.size), [null, '6 MB', '21 MB', '72 MB', null])
-  assert.deepEqual(getUnconfirmedQualities(declared, options), [])
+  assert.deepEqual(options.map(item => item.type), ['128k', '320k', 'flac', 'hires'])
+  assert.deepEqual(options.map(item => item.size), [null, '6 MB', '21 MB', '72 MB'])
+  assert.deepEqual(getUnconfirmedQualities(declared, options), ['atmos'])
 })
 
-test('declared tiers stay selectable even when detailed metadata only has low tiers', () => {
+test('only confirmed tiers stay selectable after detail lookup', () => {
   const declared = ['128k', '320k', 'flac', 'flac24bit', 'hires', 'atmos', 'atmos_plus', 'master']
   const options = getDownloadQualityOptions({ meta: { _full: true, _qualitys: { flac: {}, '320k': {}, '128k': {} } } }, declared)
-  assert.deepEqual(options.map(item => item.type), ['128k', '320k', 'flac', 'flac24bit', 'hires', 'atmos', 'atmos_plus', 'master'])
-  assert.deepEqual(getUnconfirmedQualities(declared, options), [])
+  assert.deepEqual(options.map(item => item.type), ['128k', '320k', 'flac'])
+  assert.deepEqual(getUnconfirmedQualities(declared, options), declared.slice(3))
   assert.deepEqual(getDownloadQualityOptions({}, []), [])
   assert.deepEqual(getDownloadQualityOptions({}, undefined), [])
 })

@@ -1,3 +1,5 @@
+import { getCachedKwQuality, normalizeKwQualitySize, normalizeKwQualityType, normalizeKwTrackId } from '../../utils/musicSdk/kw/qualityMap.js'
+
 const QUALITY_ORDER = ['128k', '192k', '320k', 'ape', 'wav', 'flac', 'flac24bit', 'hires', 'atmos', 'atmos_plus', 'master']
 // A source's capabilities are not a guarantee that a particular track offers every tier.
 export const getUnconfirmedQualities = (declared, options) => {
@@ -5,8 +7,19 @@ export const getUnconfirmedQualities = (declared, options) => {
   return QUALITY_ORDER.filter(type => declared.includes(type) && !visible.has(type))
 }
 const EXTRA_QUALITYS = new Set(['hires', 'atmos', 'atmos_plus', 'master'])
-export const isExtraDownloadQuality = type => EXTRA_QUALITYS.has(type)
+const CATALOG_SOURCES = new Set(['kw', 'tx', 'kg', 'wy', 'mg'])
 const validSize = value => Number.parseFloat(value) > 0 ? value : null
+// 仅复用已发生的同曲同档请求返回的字节数，避免打开弹窗时逐档向自定义源请求音频。
+const reportedSizes = new Map()
+const sizeKey = (song, type) => JSON.stringify([song.source, song.id, song.meta?.strMediaMid, type])
+export const rememberReportedQualitySize = (song, type, response) => {
+  const bytes = response?.sizeBytes
+  if (!song.id || !Number.isSafeInteger(bytes) || bytes <= 0 || response.type !== type) return
+  const key = sizeKey(song, type)
+  reportedSizes.delete(key)
+  reportedSizes.set(key, normalizeKwQualitySize(bytes))
+  if (reportedSizes.size > 300) reportedSizes.delete(reportedSizes.keys().next().value)
+}
 const OLD_WY_QUALITY_ORDER = ['128k', '320k', 'flac', 'flac24bit']
 const QUALITY_DOWNGRADE_ORDER = [...QUALITY_ORDER].reverse()
 // 与 core/music/utils.ts 的 TRY_QUALITYS_LIST 保持同一顺序：从用户选择档位开始逐级降级。
@@ -30,14 +43,45 @@ const recoverOldWyArtistQualitys = (musicInfo, qualitys) => {
   return recovered
 }
 
-export const shouldRefreshDownloadQuality = (musicInfo, sourceQualityList, listId) => Boolean(
-  musicInfo?.source !== 'local' && musicInfo?.name && musicInfo?.id &&
-  (!listId || getDownloadQualityOptions(musicInfo, sourceQualityList).some(item => !item.size)),
-)
+const kwId = item => normalizeKwTrackId(item.meta?.songId) || normalizeKwTrackId(item.id)
+
+// 手机端旧歌单可能只有 effect/effect_plus、flac32bit 或单独的索引。弹窗、
+// 批量预览和传给下载器的两种结构必须指向同一档位，不能只改按钮文字。
+export const normalizeKwMusicInfo = musicInfo => {
+  if (musicInfo?.source !== 'kw' || !musicInfo.meta) return musicInfo
+  const { meta } = musicInfo
+  const details = new Map()
+  const add = (key, value) => {
+    const type = normalizeKwQualityType(key)
+    if (!type || !value || typeof value !== 'object') return
+    const previous = details.get(type)
+    const size = normalizeKwQualitySize(value.size) || previous?.size || null
+    const detail = { ...previous, ...value, size }
+    delete detail.type
+    details.set(type, detail)
+  }
+  if (Array.isArray(meta.qualitys)) for (const row of meta.qualitys) add(row?.type, row)
+  for (const [key, value] of Object.entries(meta._qualitys ?? {})) add(key, value)
+  const songId = kwId(musicInfo)
+  for (const [key, value] of Object.entries(getCachedKwQuality(songId) ?? {})) add(key, value)
+  const qualitys = QUALITY_ORDER.filter(type => details.has(type)).map(type => ({ ...details.get(type), type }))
+  return { ...musicInfo, meta: { ...meta, songId: songId || meta.songId, qualitys, _qualitys: Object.fromEntries(details) } }
+}
+
+export const shouldRefreshDownloadQuality = musicInfo => {
+  if (!musicInfo?.meta || !musicInfo.id || !CATALOG_SOURCES.has(musicInfo.source)) return false
+  // QQ 的媒体 MID 和旧列表的 _full 都可能过期，不能用现有档位数量跳过核对。
+  if (musicInfo.source !== 'kw') return true
+  // 最近的搜索/榜单已有带大小的高级档位时直接使用，不要求每首歌都有七档。
+  const cached = getCachedKwQuality(kwId(musicInfo))
+  return !cached || !Object.keys(cached).some(type => EXTRA_QUALITYS.has(type)) || getDownloadQualityOptions(musicInfo, []).some(item => !item.size)
+}
 
 export const mergeMatchedSearchQuality = (musicInfo, searchList) => {
-  const match = searchList.find(item => item?.source === musicInfo.source && item.id === musicInfo.id)
-  if (!Array.isArray(match?.meta?.qualitys) || !match.meta._qualitys) return musicInfo
+  const match = searchList.find(item => item?.source === musicInfo.source && (musicInfo.source === 'kw'
+    ? kwId(item) && kwId(item) === kwId(musicInfo)
+    : item.id === musicInfo.id && (item.source !== 'tx' || !item.meta?.songId || `tx_${item.meta.songId}` === musicInfo.id)))
+  if (!match?.meta || (!Array.isArray(match.meta.qualitys) && !match.meta._qualitys)) return musicInfo
   const details = { ...musicInfo.meta._qualitys }
   const rows = new Map()
   for (const meta of [musicInfo.meta, match.meta]) {
@@ -51,43 +95,66 @@ export const mergeMatchedSearchQuality = (musicInfo, searchList) => {
       rows.set(type, { ...rows.get(type), ...row, size })
     }
   }
-  return {
-    ...musicInfo,
-    meta: { ...musicInfo.meta, qualitys: [...rows.values()], _qualitys: details },
+  const meta = { ...musicInfo.meta, qualitys: [...rows.values()], _qualitys: details }
+  if (musicInfo.source === 'tx') {
+    for (const key of ['songId', 'strMediaMid', 'id', 'songType', 'albumMid']) {
+      if (match.meta[key] != null && match.meta[key] !== '') meta[key] = match.meta[key]
+    }
   }
+  return { ...musicInfo, meta }
 }
 
 export const getDownloadQualityOptions = (musicInfo, sourceQualityList) => {
+  musicInfo = normalizeKwMusicInfo(musicInfo)
   const declared = Array.isArray(sourceQualityList) ? sourceQualityList : []
   const supported = new Set(declared)
   const rawQualitys = Array.isArray(musicInfo?.meta?.qualitys) ? musicInfo.meta.qualitys : []
-  const songQualitys = rawQualitys.length
-    ? recoverOldWyArtistQualitys(musicInfo, rawQualitys)
-    : Object.entries(musicInfo?.meta?._qualitys || {}).map(([type, detail]) => ({ type, size: detail?.size ?? null }))
-  const options = new Map()
-  for (const quality of songQualitys) {
-    if (!supported.has(quality.type) || !QUALITY_ORDER.includes(quality.type)) continue
-    const item = { ...quality, size: validSize(quality.size) || validSize(musicInfo?.meta?._qualitys?.[quality.type]?.size) }
-    const previous = options.get(quality.type)
-    if (!previous || (!previous.size && item.size)) options.set(quality.type, item)
-  }
-
-  // 自定义源声明的 qualitys 就是能力清单：声明过且在下载档位表内的全部可选，
-  // 不再要求歌曲元数据里也出现该档位。元数据只用于补充已有的大小等信息。
-  // 如果当前平台没有加载到自定义源声明（例如内置源或音源未就绪），仍用歌曲自身
-  // 元数据提供的音质档位，而不是给出空白对话框。
-  if (!declared.length) {
-    for (const quality of songQualitys) {
-      if (!QUALITY_ORDER.includes(quality.type) || options.has(quality.type)) continue
-      options.set(quality.type, { ...quality, size: validSize(quality.size) || validSize(musicInfo.meta._qualitys?.[quality.type]?.size) })
+  const rows = recoverOldWyArtistQualitys(musicInfo, rawQualitys)
+  const details = musicInfo?.meta?._qualitys || {}
+  const songQualitys = [...rows]
+  // Older lists may store additional tiers only in the index.
+  if (rows === rawQualitys) {
+    for (const [type, detail] of Object.entries(details)) {
+      if (detail) songQualitys.push({ type, size: detail.size })
     }
   }
-  for (const type of supported) {
-    if (!QUALITY_ORDER.includes(type) || options.has(type)) continue
-    const detail = musicInfo?.meta?._qualitys?.[type]
-    options.set(type, { type, size: validSize(detail?.size) })
+  const options = new Map()
+  for (const quality of songQualitys) {
+    if (!QUALITY_ORDER.includes(quality.type)) continue
+    let type = quality.type
+    if (supported.size && !supported.has(type)) {
+      if (type === 'flac24bit' && supported.has('hires')) type = 'hires'
+      else if (type === 'hires' && supported.has('flac24bit')) type = 'flac24bit'
+      else continue
+    }
+    const size = validSize(quality.size) || validSize(details[quality.type]?.size) || reportedSizes.get(sizeKey(musicInfo, type)) || null
+    const item = { ...quality, type, size }
+    const previous = options.get(type)
+    if (!previous || (!previous.size && item.size)) options.set(type, item)
+  }
+
+  // Platform adapters commonly publish the same file under both names.
+  const hires = options.get('hires')
+  const legacy = options.get('flac24bit')
+  if (hires && legacy && (!legacy.size || !hires.size || formatQualitySize(legacy.size) === formatQualitySize(hires.size))) {
+    hires.size ||= legacy.size
+    options.delete('flac24bit')
   }
   return [...options.values()].sort((a, b) => QUALITY_ORDER.indexOf(a.type) - QUALITY_ORDER.indexOf(b.type))
+}
+
+export const formatQualitySize = size => String(size).trim().toUpperCase().replace(/\s*([KMGT]?B)$/, ' $1')
+
+export const qualityLabel = (type, source) => {
+  if (source === 'kw') type = normalizeKwQualityType(type) ?? type
+  switch (type) {
+    case 'flac24bit': return 'FLAC 24Bit'
+    case 'hires': return 'Hi-Res'
+    case 'atmos': return 'Atmos'
+    case 'atmos_plus': return source === 'kw' ? 'Atmos+' : 'Atmos 2.0'
+    case 'master': return 'Master'
+    default: return type?.toUpperCase() ?? ''
+  }
 }
 
 /**

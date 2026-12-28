@@ -58,6 +58,16 @@ export const toNewMusicInfo = (oldMusicInfo: any): LX.Music.MusicInfo => {
   return newInfo
 }
 
+// 桌面版 meta.songId 是 MID，部分手机端歌单则把数字 ID 放在这里，另存 songmid。
+export const getTxSongIdentity = (song: LX.Music.MusicInfo_tx) => {
+  const saved = String(song.meta.songId ?? '').trim()
+  const mobileMid = String((song.meta as { songmid?: string }).songmid ?? '').trim()
+  const key = song.id?.startsWith('tx_') ? song.id.slice(3) : ''
+  const mid = (key && !/^\d+$/.test(key) ? key : mobileMid) || saved || key
+  const id = Number(song.meta.id ?? (saved !== mid && /^\d+$/.test(saved) ? saved : undefined))
+  return { mid, id: Number.isSafeInteger(id) && id > 0 ? id : undefined }
+}
+
 export const toOldMusicInfo = (minfo: LX.Music.MusicInfo) => {
   const oInfo: Record<string, any> = {
     name: minfo.name,
@@ -86,12 +96,15 @@ export const toOldMusicInfo = (minfo: LX.Music.MusicInfo) => {
         oInfo.hash = minfo.meta.hash
         oInfo.albumAudioId = minfo.meta.albumAudioId
         break
-      case 'tx':
+      case 'tx': {
+        const { mid, id } = getTxSongIdentity(minfo)
+        oInfo.songmid = mid
         oInfo.strMediaMid = minfo.meta.strMediaMid
         oInfo.albumMid = minfo.meta.albumMid
-        oInfo.songId = minfo.meta.id
+        oInfo.songId = id
         oInfo.songType = minfo.meta.songType
         break
+      }
       case 'mg':
         oInfo.copyrightId = minfo.meta.copyrightId
         oInfo.contentId = minfo.meta.contentId

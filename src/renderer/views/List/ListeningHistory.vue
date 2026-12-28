@@ -28,6 +28,7 @@
             </div>
             <div class="list-item-cell name" style="flex: 0 0 var(--music-column-name);" data-music-cell="name">
               <span class="select name" :aria-label="row.item.song.name">{{ row.item.song.name }}</span>
+              <SongQualityBadge :song="row.item.song" />
               <span v-if="isShowSource" class="no-select label-source">{{ row.item.song.source }}</span>
             </div>
             <div class="list-item-cell" style="flex: 0 0 var(--music-column-singer);" data-music-cell="singer">
@@ -68,6 +69,7 @@
 </template>
 
 <script setup>
+import SongQualityBadge from '@renderer/components/common/SongQualityBadge.vue'
 import { computed, markRawList, onBeforeUnmount, onMounted, ref, watch } from '@common/utils/vueTools'
 import { clipboardWriteText } from '@common/utils/electron'
 import { formatError } from '@common/utils/errorMessage'

@@ -1,4 +1,5 @@
-import { formatPlayTime, sizeFormate } from '../../index'
+import { formatPlayTime } from '../../index'
+import { parseTxFileQuality } from './quality'
 import { formatSingerName } from '../utils'
 import { signRequest } from './utils'
 import { requestMsg } from '../../message'
@@ -160,48 +161,7 @@ export default {
     rawList.forEach(item => {
       if (!item.file?.media_mid) return
 
-      let types = []
-      let _types = {}
-      const file = item.file
-      if (file.size_128mp3 > 0) {
-        let size = sizeFormate(file.size_128mp3)
-        types.push({ type: '128k', size })
-        _types['128k'] = {
-          size,
-        }
-      }
-      if (file.size_320mp3 > 0) {
-        let size = sizeFormate(file.size_320mp3)
-        types.push({ type: '320k', size })
-        _types['320k'] = {
-          size,
-        }
-      }
-      if (file.size_flac > 0) {
-        let size = sizeFormate(file.size_flac)
-        types.push({ type: 'flac', size })
-        _types.flac = {
-          size,
-        }
-      }
-      if (file.size_hires > 0) {
-        let size = sizeFormate(file.size_hires)
-        types.push({ type: 'flac24bit', size })
-        _types.flac24bit = {
-          size,
-        }
-      }
-      for (const [type, bytes] of [
-        ['hires', file.size_hires],
-        ['master', file.size_new?.[0]],
-        ['atmos', Number(file.size_new?.[1]) || file.size_dolby],
-        ['atmos_plus', file.size_new?.[2]],
-      ]) {
-        if (!(Number(bytes) > 0)) continue
-        const size = sizeFormate(Number(bytes))
-        types.push({ type, size })
-        _types[type] = { size }
-      }
+      const { types, _types } = parseTxFileQuality(item.file)
       let albumId = ''
       let albumName = ''
       if (item.album) {

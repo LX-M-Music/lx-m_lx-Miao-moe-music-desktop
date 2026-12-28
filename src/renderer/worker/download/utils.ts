@@ -77,7 +77,8 @@ export const getMusicType = (musicInfo: LX.Music.MusicInfoOnline, type: LX.Quali
 // }
 
 export const createDownloadInfo = (musicInfo: LX.Music.MusicInfoOnline, type: LX.Quality, fileName: string, qualityList: LX.QualityList, listId?: string) => {
-  type = getMusicType(musicInfo, type, qualityList)
+  // QQ、酷我精确下载保留弹窗已选定的实际档位，不因排队期间音源变化而降档。
+  if (musicInfo.source !== 'tx' && musicInfo.source !== 'kw') type = getMusicType(musicInfo, type, qualityList)
   let ext = getExt(type)
   const key = `${musicInfo.id}_${type}_${ext}`
   // if (checkExistList(list, musicInfo, type, ext)) return null

@@ -33,7 +33,7 @@ const useMusicListColumns = (kind: 'music' | 'download', actionsVisible: Ref<boo
     ...(kind == 'download' ? [
       { id: 'progress', label: 'download__progress', fraction: 0.17, min: 70 },
       { id: 'status', label: 'download__status', fraction: 0.18, min: 70 },
-      { id: 'quality', label: 'download__quality', fraction: 0.10, min: 54 },
+      { id: 'quality', label: 'download__quality', fraction: 0.10, min: 90 },
       { id: 'action', label: 'action', fraction: 0.13, min: 96 },
     ] : [
       { id: 'singer', label: 'music_singer', fraction: actionsVisible.value ? 0.22 : 0.24, min: 56 },

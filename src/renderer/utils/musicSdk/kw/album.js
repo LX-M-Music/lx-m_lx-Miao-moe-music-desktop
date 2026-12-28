@@ -1,25 +1,23 @@
 import { httpFetch } from '../../request'
 import { decodeName, formatPlayTime } from '../../index'
 import { formatSinger, objStr2JSON } from './util'
-import { parseKwNMInfo } from './qualityMap'
+import { parseKwTrackQuality } from './qualityMap'
 
 // let requestObj_list
 export default {
   limit_list: 36,
   limit_song: 1000,
   filterListDetail(rawList, albumName, albumId) {
-    // console.log(rawList)
-    // console.log(rawList.length, rawList2.length)
-    return rawList.map((item, inedx) => {
+    return rawList.map(item => {
+      const songmid = item.id ?? item.rid
       const duration = Number(item.duration)
-      const { types, _types } = parseKwNMInfo(item.N_MINFO || item.n_minfo, item.formats || item.FORMATS)
-      // types.reverse()
+      const { types, _types } = parseKwTrackQuality(item, songmid)
       return {
         singer: formatSinger(decodeName(item.artist)),
         name: decodeName(item.name),
         albumName,
         albumId,
-        songmid: item.id,
+        songmid,
         source: 'kw',
         interval: Number.isFinite(duration) && duration > 0 ? formatPlayTime(duration) : null,
         img: item.pic,

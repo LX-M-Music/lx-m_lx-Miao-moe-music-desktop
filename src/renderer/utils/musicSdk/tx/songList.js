@@ -1,5 +1,6 @@
 import { httpFetch } from '../../request'
-import { decodeName, formatPlayTime, sizeFormate, dateFormat, formatPlayCount } from '../../index'
+import { decodeName, formatPlayTime, dateFormat, formatPlayCount } from '../../index'
+import { parseTxFileQuality } from './quality'
 import { getCookie, getCookieValue } from '../../cookieManager'
 import { formatSingerName } from '../utils'
 import { playlistDescription } from '../../playlistDescription'
@@ -318,54 +319,25 @@ export default {
     }
   },
   filterListDetail(rawList) {
-    // console.log(rawList)
     return rawList.map(item => {
-      let types = []
-      let _types = {}
-      if (item.file.size_128mp3 !== 0) {
-        let size = sizeFormate(item.file.size_128mp3)
-        types.push({ type: '128k', size })
-        _types['128k'] = {
-          size,
-        }
-      }
-      if (item.file.size_320mp3 !== 0) {
-        let size = sizeFormate(item.file.size_320mp3)
-        types.push({ type: '320k', size })
-        _types['320k'] = {
-          size,
-        }
-      }
-      if (item.file.size_flac !== 0) {
-        let size = sizeFormate(item.file.size_flac)
-        types.push({ type: 'flac', size })
-        _types.flac = {
-          size,
-        }
-      }
-      if (item.file.size_hires !== 0) {
-        let size = sizeFormate(item.file.size_hires)
-        types.push({ type: 'flac24bit', size })
-        _types.flac24bit = {
-          size,
-        }
-      }
-      // types.reverse()
+      const { types, _types } = parseTxFileQuality(item.file ?? {})
+      const albumMid = item.album?.mid ?? item.albummid ?? ''
+      const albumName = item.album?.name ?? item.albumname ?? ''
       return {
         singer: formatSingerName(item.singer, 'name'),
-        name: item.title,
-        albumName: item.album.name,
-        albumId: item.album.mid,
+        name: item.title ?? item.songname,
+        albumName,
+        albumId: albumMid,
         source: 'tx',
         interval: formatPlayTime(item.interval),
-        songId: item.id,
-        songType: item.type,
-        albumMid: item.album.mid,
-        strMediaMid: item.file.media_mid,
-        songmid: item.mid,
-        img: (item.album.name === '' || item.album.name === '空')
+        songId: item.id ?? item.songid,
+        songType: item.type ?? item.songtype,
+        albumMid,
+        strMediaMid: item.file?.media_mid || item.strMediaMid || '',
+        songmid: item.mid || item.songmid,
+        img: (!albumMid || albumName === '空')
           ? item.singer?.length ? `https://y.gtimg.cn/music/photo_new/T001R500x500M000${item.singer[0].mid}.jpg` : ''
-          : `https://y.gtimg.cn/music/photo_new/T002R500x500M000${item.album.mid}.jpg`,
+          : `https://y.gtimg.cn/music/photo_new/T002R500x500M000${albumMid}.jpg`,
         lrc: null,
         otherSource: null,
         types,

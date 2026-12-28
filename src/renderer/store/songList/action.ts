@@ -2,6 +2,7 @@ import { formatError } from '@common/utils/errorMessage'
 // import { getSongListSetting } from '@renderer/utils/data'
 import { deduplicationList, toNewMusicInfo } from '@renderer/utils'
 import musicSdk from '@renderer/utils/musicSdk'
+import { prepareListQuality } from '@renderer/core/music/qualityProbe'
 import { hasCookie } from '@renderer/utils/cookieManager'
 import { playlistDescription } from '@renderer/utils/playlistDescription'
 import { markRaw, markRawList } from '@common/utils/vueTools'
@@ -216,7 +217,9 @@ export const getAndSetListDetail = async(id: string, source: LX.OnlineSource, pa
   listDetailInfo.list = []
   listDetailInfo.info = {}
 
-  return getListDetail(id, source, page, isRefresh).then((result: ListDetailInfo) => {
+  return getListDetail(id, source, page, isRefresh).then(async(result: ListDetailInfo) => {
+    if (key != listDetailInfo.key) return
+    await prepareListQuality(result.list)
     if (key != listDetailInfo.key) return
     setListDetail(result, id, page)
   }).catch((error: any) => {

@@ -1,6 +1,5 @@
 import { updateListMusics } from '@renderer/store/list/action'
 import { directCover } from '@renderer/utils/musicCover'
-import { allMusicList } from '@renderer/store/list/state'
 import { isMusicFreeSource } from '@common/musicFree'
 import { appSetting } from '@renderer/store/setting'
 import { qualityList } from '@renderer/store'
@@ -22,7 +21,7 @@ import {
   getCachedLyricInfo,
   isEphemeralMusicUrl,
 } from './utils'
-import { recordDetailedQuality } from './qualityProbe'
+import { getCachedDetailedSong, recordDetailedQuality } from './qualityProbe'
 
 /* export const setMusicUrl = ({ musicInfo, type, url }: {
   musicInfo: LX.Music.MusicInfo
@@ -55,20 +54,20 @@ const qualityRank = (quality: LX.Quality) => {
   return index === -1 ? QUALITY_ORDER.length : index
 }
 
-// 详情接口补全 master/atmos 后，同步到播放器、本地列表和列表徽标缓存
+// 自动音质补全不写入同步歌单，避免同 ID 的其他列表被整曲覆盖。
 const applyDetailedQuality = (updated: LX.Music.MusicInfoOnline) => {
   recordDetailedQuality(updated)
   const playingMusicInfo = playMusicInfo.musicInfo
-  if (playingMusicInfo && 'meta' in playingMusicInfo && playingMusicInfo.id === updated.id) playingMusicInfo.meta = updated.meta
-  for (const [listId, list] of allMusicList.entries()) {
-    if (list.some(item => item.id === updated.id)) void updateListMusics([{ id: listId, musicInfo: updated }])
+  if (playingMusicInfo && 'source' in playingMusicInfo && playingMusicInfo.source === 'wy' && playingMusicInfo.id === updated.id && updated.meta._full) {
+    playMusicInfo.musicInfo = getCachedDetailedSong(playingMusicInfo)
   }
 }
 
 // 和 lx-n / lxwalnut 一致：播放前用官方详情接口补全 master/atmos。
 // 用户偏好比已知最高还高时先等结果，否则后台补全并刷新徽标。
 const resolveDetailedQuality = async(musicInfo: LX.Music.MusicInfoOnline, preferred: LX.Quality): Promise<LX.Music.MusicInfoOnline> => {
-  if (musicInfo.source !== 'wy' || musicInfo.meta._full) return musicInfo
+  const cached = getCachedDetailedSong(musicInfo)
+  if (cached !== musicInfo || musicInfo.source !== 'wy' || musicInfo.meta._full) return cached
   const knownMax = getMaxQuality(musicInfo, qualityList.value.wy ?? [])
   if (qualityRank(preferred) >= qualityRank(knownMax)) {
     void fetchAndApplyDetailedQuality(musicInfo).then(applyDetailedQuality).catch(() => {})

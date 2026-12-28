@@ -4,21 +4,18 @@ import { httpFetch } from '../../request'
 import { formatPlayTime, decodeName } from '../../index'
 // import { debug } from '../../utils/env'
 import { formatSinger } from './util'
-import { parseKwNMInfo } from './qualityMap'
+import { normalizeKwTrackId, parseKwTrackQuality } from './qualityMap'
 import { assertSearch, readSearchBody, withSearchFallback } from '../searchFallback'
 import { webSearch } from './searchFallback'
 
 export default {
-  regExps: {
-    mInfo: /level:(\w+),bitrate:(\d+),format:(\w+),size:([\w.]+)/,
-  },
   limit: 30,
   total: 0,
   page: 0,
   allPage: 1,
   // cancelFn: null,
   musicSearch(str, page, limit) {
-    const musicSearchRequestObj = httpFetch(`http://search.kuwo.cn/r.s?client=kt&all=${encodeURIComponent(str)}&pn=${page - 1}&rn=${limit}&uid=794762570&ver=kwplayer_ar_9.2.2.1&vipver=1&show_copyright_off=1&newver=1&ft=music&cluster=0&strategy=2012&encoding=utf8&rformat=json&vermerge=1&mobi=1&issubtitle=1`)
+    const musicSearchRequestObj = httpFetch(`https://search.kuwo.cn/r.s?client=kt&all=${encodeURIComponent(str)}&pn=${page - 1}&rn=${limit}&uid=794762570&ver=kwplayer_ar_9.2.2.1&vipver=1&show_copyright_off=1&newver=1&ft=music&cluster=0&strategy=2012&encoding=utf8&rformat=json&vermerge=1&mobi=1&issubtitle=1`)
     return musicSearchRequestObj.promise.then(response => ({ body: readSearchBody(response) }))
   },
   // getImg(songId) {
@@ -33,25 +30,24 @@ export default {
     // console.log(rawData)
     for (let i = 0; i < rawData.length; i++) {
       const info = rawData[i]
-      if (!info?.MUSICRID || !info.SONGNAME) continue
-      let songId = String(info.MUSICRID).replace('MUSIC_', '')
-      // const format = (info.FORMATS || info.formats).split('|')
-
-      const { types, _types } = parseKwNMInfo(info.N_MINFO || info.n_minfo, info.FORMATS || info.formats)
-
-      let interval = parseInt(info.DURATION)
+      if (!info) continue
+      const songId = normalizeKwTrackId(info.MUSICRID ?? info.musicrid ?? info.rid ?? info.id)
+      const name = info.SONGNAME || info.songname || info.name
+      if (!songId || !name) continue
+      const { types, _types } = parseKwTrackQuality(info, songId)
+      const interval = parseInt(info.DURATION ?? info.duration)
 
       result.push({
-        name: decodeName(info.SONGNAME),
-        singer: formatSinger(decodeName(info.ARTIST)),
+        name: decodeName(name),
+        singer: formatSinger(decodeName(info.ARTIST || info.artist || '')),
         source: 'kw',
         // img = (info.album.name === '' || info.album.name === '空')
         //   ? `http://player.kuwo.cn/webmusic/sj/dtflagdate?flag=6&rid=MUSIC_160911.jpg`
         //   : `https://y.gtimg.cn/music/photo_new/T002R500x500M000${info.album.mid}.jpg`
         songmid: songId,
-        albumId: decodeName(info.ALBUMID || ''),
+        albumId: decodeName(info.ALBUMID || info.albumid || info.albumId || ''),
         interval: Number.isNaN(interval) ? 0 : formatPlayTime(interval),
-        albumName: info.ALBUM ? decodeName(info.ALBUM) : '',
+        albumName: decodeName(info.ALBUM || info.album || ''),
         lrc: null,
         img: null,
         otherSource: null,

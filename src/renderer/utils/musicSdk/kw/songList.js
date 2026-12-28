@@ -2,7 +2,7 @@ import { httpFetch } from '../../request'
 import { formatPlayTime, decodeName } from '../../index'
 import { formatSinger, objStr2JSON } from './util'
 import album from './album'
-import { parseKwNMInfo } from './qualityMap'
+import { parseKwTrackQuality } from './qualityMap'
 
 export default {
   _requestObj_tags: null,
@@ -22,7 +22,6 @@ export default {
     },
   ],
   regExps: {
-    mInfo: /level:(\w+),bitrate:(\d+),format:(\w+),size:([\w.]+)/,
     // http://www.kuwo.cn/playlist_detail/2886046289
     // https://m.kuwo.cn/h5app/playlist/2736267853?t=qqfriend
     listDetailLink: /^.+\/playlist(?:_detail)?\/(\d+)(?:\?.*|&.*$|#.*$|$)/,
@@ -225,17 +224,15 @@ export default {
 
   filterBDListDetail(rawList) {
     return rawList.map(item => {
-      const pseudoN_MINFO = (Array.isArray(item.audios) ? item.audios : [])
-        .map(info => `level:bd,bitrate:${info.bitrate},format:mp3,size:${info.size || ''}`)
-        .join(';')
-      const { types, _types } = parseKwNMInfo(pseudoN_MINFO, item.formats || item.FORMATS)
+      const songmid = item.id ?? item.rid
+      const { types, _types } = parseKwTrackQuality(item, songmid)
 
       return {
-        singer: item.artists.map(s => s.name).join('、'),
+        singer: Array.isArray(item.artists) ? item.artists.map(s => s.name).join('、') : formatSinger(item.artist || ''),
         name: item.name,
         albumName: item.album,
         albumId: item.albumId,
-        songmid: item.id,
+        songmid,
         source: 'kw',
         interval: formatPlayTime(item.duration),
         img: item.albumPic,
@@ -368,14 +365,15 @@ export default {
   filterListDetail(rawData) {
     // console.log(rawData)
     return rawData.map(item => {
-      const { types, _types } = parseKwNMInfo(item.N_MINFO || item.n_minfo, item.formats || item.FORMATS)
+      const songmid = item.id ?? item.rid
+      const { types, _types } = parseKwTrackQuality(item, songmid)
 
       return {
         singer: formatSinger(decodeName(item.artist)),
         name: decodeName(item.name),
         albumName: decodeName(item.album),
         albumId: item.albumid,
-        songmid: item.id,
+        songmid,
         source: 'kw',
         interval: formatPlayTime(parseInt(item.duration)),
         img: item.musicPic || item.albumpic || item.albumPic || null,

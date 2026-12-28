@@ -20,7 +20,7 @@
                 </div>
                 <div class="list-item-cell name" style="flex: 0 0 var(--music-column-name);" data-music-cell="name">
                   <span class="select name" :aria-label="item.name">{{ item.name }}</span>
-                  <span v-if="qualityBadgeLabel(item)" class="no-select badge badge-theme-primary">{{ $t(qualityBadgeLabel(item)) }}</span>
+                  <SongQualityBadge :song="item" />
                   <span v-if="sourceTag" class="no-select badge badge-theme-tertiary">{{ sourceLabels[item.id] || item.source }}</span>
                 </div>
                 <div class="list-item-cell" style="flex: 0 0 var(--music-column-singer);" data-music-cell="singer">
@@ -68,7 +68,7 @@
                 </div>
                 <div class="list-item-cell name" style="flex: 0 0 var(--music-column-name);" data-music-cell="name">
                   <span class="select name" :aria-label="item.name">{{ item.name }}</span>
-                  <span v-if="qualityBadgeLabel(item)" class="no-select badge badge-theme-primary">{{ $t(qualityBadgeLabel(item)) }}</span>
+                  <SongQualityBadge :song="item" />
                   <span v-if="sourceTag" class="no-select badge badge-theme-tertiary">{{ sourceLabels[item.id] || item.source }}</span>
                 </div>
                 <div class="list-item-cell" style="flex: 0 0 var(--music-column-singer);" data-music-cell="singer">
@@ -117,7 +117,7 @@
     <common-download-multiple-modal v-model:show="isShowDownloadMultiple" :list="selectedList" teleport="#view" @confirm="removeAllSelect" /> -->
     <common-list-add-modal v-model:show="isShowListAdd" :music-info="selectedAddMusicInfo" teleport="#view" />
     <common-list-add-multiple-modal v-model:show="isShowListAddMultiple" :music-list="selectedList" teleport="#view" @confirm="removeAllSelect" />
-    <common-download-modal v-model:show="isShowDownload" :music-info="selectedDownloadMusicInfo" :resolve-quality-from-search="refreshDownloadQuality" teleport="#view" />
+    <common-download-modal v-model:show="isShowDownload" :music-info="selectedDownloadMusicInfo" teleport="#view" />
     <common-download-multiple-modal v-model:show="isShowDownloadMultiple" :list="selectedList" teleport="#view" @confirm="removeAllSelect" />
     <base-menu v-model="isShowItemMenu" :menus="menus" :xy="menuLocation" item-name="name" @menu-click="handleMenuClick" />
   </common-list-loading>
@@ -127,8 +127,7 @@
 import { clipboardWriteText } from '@common/utils/electron'
 import { assertApiSupport } from '@renderer/store/utils'
 import { computed, ref } from '@common/utils/vueTools'
-import { qualityList } from '@renderer/store'
-import { getVerifiedMaxQuality } from '@renderer/core/music/qualityProbe'
+import SongQualityBadge from '@renderer/components/common/SongQualityBadge.vue'
 import useList from './useList'
 import useMenu from './useMenu'
 import usePlay from './usePlay'
@@ -140,6 +139,7 @@ import useMusicListColumns from '@renderer/utils/compositions/useMusicListColumn
 import useEntityDetailNavigation from '@renderer/utils/compositions/useEntityDetailNavigation'
 export default {
   name: 'MaterialOnlineList',
+  components: { SongQualityBadge },
   props: {
     list: {
       type: Array,
@@ -177,7 +177,6 @@ export default {
       type: Boolean,
       default: false,
     },
-    refreshDownloadQuality: { type: Boolean, default: false },
   },
   emits: ['show-menu', 'play-list', 'togglePage', 'retry'],
   setup(props, { emit }) {
@@ -292,31 +291,6 @@ export default {
       listRef.value.scrollTo(0, true)
     }
 
-    const hasQuality = (item, quality) => {
-      if (item.meta._qualitys[quality]) return true
-      if (quality === 'hires' || quality === 'atmos' || quality === 'master') {
-        if (!item.meta._qualitys.flac24bit) return false
-      }
-      return (qualityList.value[item.source] ?? []).includes(quality)
-    }
-
-    const qualityBadgeLabel = (item) => {
-      // 播放前由官方详情接口补全 master/atmos，结果写回缓存后徽标自动刷新
-      const maxQ = getVerifiedMaxQuality(item, qualityList.value[item.source] ?? [])
-      switch (maxQ) {
-        case 'master': return 'tag__master'
-        case 'atmos_plus': return 'tag__atmos_plus'
-        case 'atmos': return 'tag__atmos'
-        case 'hires': return 'tag__hires'
-        case 'flac24bit': return 'tag__lossless_24bit'
-        case 'flac':
-        case 'ape':
-        case 'wav': return 'tag__lossless'
-        case '320k': return 'tag__high_quality'
-        default: return ''
-      }
-    }
-
     return {
       columnLayout,
       listItemHeight,
@@ -351,8 +325,6 @@ export default {
       scrollToTop,
       actionButtonsVisible,
       appSetting,
-      hasQuality,
-      qualityBadgeLabel,
       canOpenEntity,
       getSingerNames,
       openEntityDetail,

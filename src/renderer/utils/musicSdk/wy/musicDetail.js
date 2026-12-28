@@ -15,8 +15,9 @@ const DETAILED_QUALITY_FIELDS = [
   ['hr', 'hires'],
   ['hr', 'flac24bit'],
   ['jm', 'master'],
-  ['db', 'atmos'],
-  ['je', 'atmos_plus'],
+  // 与移动端一致，je 是 atmos；独立的 db 文件才占用第二个空间档。
+  ['je', 'atmos'],
+  ['db', 'atmos_plus'],
 ]
 
 const getSongId = musicInfo => musicInfo.meta?.songId ?? musicInfo.songmid ?? String(musicInfo.id ?? '').replace(/^wy_/, '')
@@ -36,6 +37,7 @@ export const fetchAndApplyDetailedQuality = async(musicInfo, retryNum = 0) => {
     // This endpoint expects form-encoded `songId` (query or JSON returns code 400 参数错误).
     const requestObj = httpFetch('https://music.163.com/api/song/music/detail/get', {
       method: 'post',
+      timeout: 4500,
       headers: {
         'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
         origin: 'https://music.163.com',
@@ -47,6 +49,7 @@ export const fetchAndApplyDetailedQuality = async(musicInfo, retryNum = 0) => {
     if (statusCode !== 200 || body?.code !== 200) throw new Error('Failed to get song quality information')
 
     const data = body.data ?? {}
+    if (!DETAILED_QUALITY_FIELDS.some(([field]) => Number(data[field]?.size) > 0)) return musicInfo
     const qualitys = Array.isArray(musicInfo.meta.qualitys) ? [...musicInfo.meta.qualitys] : []
     const _qualitys = { ...(musicInfo.meta._qualitys ?? {}) }
     for (const [field, type] of DETAILED_QUALITY_FIELDS) {
@@ -93,6 +96,13 @@ export default {
       let size
       const privilege = privilegeMap.get(item.id)
       if (!privilege) return
+
+      for (const [field, type] of DETAILED_QUALITY_FIELDS) {
+        if (!['jm', 'je', 'db'].includes(field) || !(Number(item[field]?.size) > 0)) continue
+        const size = sizeFormate(Number(item[field].size))
+        types.push({ type, size })
+        _types[type] = { size }
+      }
 
       if (privilege.maxBrLevel == 'hires') {
         size = item.hr ? sizeFormate(item.hr.size) : null

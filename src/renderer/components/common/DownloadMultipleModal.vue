@@ -41,11 +41,16 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, watch } from '@common/utils/vueTools'
+import { ref, computed, watch, shallowRef } from '@common/utils/vueTools'
 import { sizeFormate } from '@common/utils'
 import { formatError } from '@common/utils/errorMessage'
 import { useI18n } from '@renderer/plugins/i18n'
 import { createDownloadTasks, previewDownloadTasks, type DownloadStoragePreview } from '@renderer/store/download/action'
+import { fetchBatchDetailedQuality } from '@renderer/utils/qualityDetail'
+import { withRequestDeadline } from '@renderer/utils/requestContext'
+import { qualityList } from '@renderer/store'
+import { getDownloadTiers } from '@renderer/core/downloadLoadBalance'
+import { getDownloadQualityOptions, qualityLabel } from './downloadQuality'
 
 const props = withDefaults(defineProps<{
   show: boolean
@@ -56,15 +61,15 @@ const props = withDefaults(defineProps<{
 }>(), { bgClose: true, listId: '', teleport: '#root' })
 const emit = defineEmits<{ 'update:show': [show: boolean], confirm: [] }>()
 const t = useI18n()
-const qualityOptions: Array<{ quality: LX.Quality, label: string, display: string }> = [
+const options: Array<{ quality: LX.Quality, label: string, display: string }> = [
   { quality: '128k', label: 'download__normal', display: '128K' },
   { quality: '320k', label: 'download__high_quality', display: '320K' },
   { quality: 'flac', label: 'download__lossless', display: 'FLAC' },
   { quality: 'flac24bit', label: 'download__lossless', display: 'FLAC 24Bit' },
-  { quality: 'hires', label: 'download__lossless', display: 'HIRES' },
-  { quality: 'atmos', label: 'download__lossless', display: 'ATMOS' },
-  { quality: 'atmos_plus', label: 'download__lossless', display: 'ATMOS PLUS' },
-  { quality: 'master', label: 'download__lossless', display: 'MASTER' },
+  { quality: 'hires', label: 'download__lossless', display: 'Hi-Res' },
+  { quality: 'atmos', label: 'download__spatial', display: 'Atmos' },
+  { quality: 'atmos_plus', label: 'download__spatial', display: 'Atmos 2.0' },
+  { quality: 'master', label: 'download__master', display: 'Master' },
 ]
 const selectedQuality = ref<LX.Quality>('128k')
 const preview = ref<DownloadStoragePreview>({
@@ -76,17 +81,41 @@ const ready = ref(false)
 const loading = ref(false)
 const starting = ref(false)
 const error = ref('')
-const onlineList = computed(() => props.list.filter((item: LX.Music.MusicInfo): item is LX.Music.MusicInfoOnline => item.source !== 'local'))
-const canStart = computed(() => ready.value && !loading.value && !starting.value && !error.value && !!preview.value.count &&
+const onlineList = shallowRef<LX.Music.MusicInfoOnline[]>([])
+const qualityOptions = computed(() => {
+  const sources = new Map<LX.Source, LX.Quality[]>()
+  const available = new Set<string>()
+  for (const song of onlineList.value) {
+    const { source } = song
+    const tiers = sources.get(source) ?? getDownloadTiers(source, qualityList.value[source])
+    sources.set(source, tiers)
+    if (!tiers.length) continue
+    for (const row of getDownloadQualityOptions(song, tiers)) available.add(row.type)
+  }
+  const visible = options.filter(option => available.has(option.quality))
+  return sources.size === 1 && sources.has('kw') ? visible.map(option => ({ ...option, display: qualityLabel(option.quality, 'kw') })) : visible
+})
+watch(qualityOptions, items => {
+  if (items.length && !items.some(item => item.quality === selectedQuality.value)) selectedQuality.value = items[0].quality
+}, { flush: 'sync' })
+const canStart = computed(() => !!qualityOptions.value.length && ready.value && !loading.value && !starting.value && !error.value && !!preview.value.count &&
   !preview.value.summary.overTaskCount && !preview.value.summary.overBatch && !preview.value.summary.insufficientDisk)
 let generation = 0
+let details: Promise<LX.Music.MusicInfoOnline[]> | null = null
 const refresh = async() => {
   const current = ++generation
   ready.value = false
   error.value = ''
-  if (!props.show) return
+  if (!props.show || !details) return
   loading.value = true
   try {
+    const resolved = await details
+    if (current !== generation) return
+    onlineList.value = resolved
+    if (!qualityOptions.value.length) {
+      error.value = t('download__quality_lookup_failed')
+      return
+    }
     const result = await previewDownloadTasks(onlineList.value, selectedQuality.value, props.listId, true)
     if (current === generation) { preview.value = result; ready.value = true }
   } catch (cause) {
@@ -95,7 +124,19 @@ const refresh = async() => {
     if (current === generation) loading.value = false
   }
 }
-watch(() => [props.show, props.list, props.listId, selectedQuality.value], () => { void refresh() }, { immediate: true })
+// 切换档位仅重算磁盘空间；预览和创建任务共享一次批量查询及同一份非代理数据。
+watch(() => [props.show, props.list, props.listId], (_, __, onCleanup) => {
+  const controller = new AbortController()
+  onCleanup(() => { controller.abort() })
+  details = null
+  if (props.show) {
+    const list: LX.Music.MusicInfoOnline[] = JSON.parse(JSON.stringify(props.list.filter((song: LX.Music.MusicInfo) => song.source !== 'local')))
+    onlineList.value = list
+    details = withRequestDeadline(15000, async() => fetchBatchDetailedQuality(list), controller.signal).catch(() => list)
+  }
+  void refresh()
+}, { immediate: true })
+watch(selectedQuality, () => { void refresh() })
 const handleClose = () => { if (!starting.value) emit('update:show', false) }
 const start = async() => {
   if (!canStart.value) return

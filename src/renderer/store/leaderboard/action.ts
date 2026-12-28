@@ -2,6 +2,7 @@ import { formatError } from '@common/utils/errorMessage'
 // import { getLeaderboardSetting } from '@renderer/utils/data'
 import { deduplicationList, toNewMusicInfo } from '@renderer/utils'
 import musicSdk from '@renderer/utils/musicSdk'
+import { prepareListQuality } from '@renderer/core/music/qualityProbe'
 import { markRaw, markRawList } from '@common/utils/vueTools'
 import { boards, type Board, listDetailInfo, type ListDetailInfo } from './state'
 
@@ -116,7 +117,9 @@ export const getAndSetListDetail = async(id: string, page: number, isRefresh = f
   listDetailInfo.noItemLabel = window.i18n.t('list__loading')
   listDetailInfo.list = []
 
-  return getListDetail(id, page, isRefresh).then((result: ListDetailInfo) => {
+  return getListDetail(id, page, isRefresh).then(async(result: ListDetailInfo) => {
+    if (key != listDetailInfo.key) return
+    await prepareListQuality(result.list)
     if (key != listDetailInfo.key) return
     setListDetail(result, id, page)
   }).catch((error: any) => {

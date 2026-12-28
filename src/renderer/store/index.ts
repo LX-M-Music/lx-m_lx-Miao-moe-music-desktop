@@ -162,6 +162,8 @@ export const themeShouldUseDarkColors = ref(window.shouldUseDarkColors)
 
 
 export const qualityList = shallowRef<LX.QualityList>({})
+// 探测结果跟随本次加载的脚本实例，切换音源后不沿用旧结果。
+export const checkedExtraTiers = reactive(new WeakMap<object, LX.Quality[]>())
 export const setQualityList = (_qualityList: LX.QualityList) => {
   qualityList.value = _qualityList
 }

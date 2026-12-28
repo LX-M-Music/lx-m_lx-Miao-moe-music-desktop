@@ -115,14 +115,14 @@ test('quality check accepts a valid URL but rejects a downgraded actual type', (
   assert.equal(isQualityCheckResponseSupported(null, 'master'), false)
 })
 
-test('custom source declaration fills every tier in the download dialog regardless of metadata', () => {
+test('custom source capabilities alone do not create selectable song tiers', () => {
   const all = ['128k', '320k', 'flac', 'flac24bit', 'hires', 'atmos', 'atmos_plus', 'master']
   const info = { meta: { qualitys: [{ type: '128k' }, { type: '320k' }], _qualitys: { '128k': {}, '320k': { size: '8 MB' } } } }
   const options = getDownloadQualityOptions(info, all)
-  assert.deepEqual(options.map(item => item.type), all)
-  assert.deepEqual(getUnconfirmedQualities(all, options), [])
+  assert.deepEqual(options.map(item => item.type), all.slice(0, 2))
+  assert.deepEqual(getUnconfirmedQualities(all, options), all.slice(2))
   assert.equal(options.find(item => item.type === '320k').size, '8 MB')
-  assert.equal(options.find(item => item.type === 'master').size, null)
+  assert.equal(options.find(item => item.type === 'master'), undefined)
 })
 
 // ---------------------------------------------------------------------------

@@ -32,12 +32,13 @@ material-modal(
 
 <script>
 import { computed, onBeforeUnmount, reactive, ref, useCssModule, watch } from '@common/utils/vueTools'
-import { qualityList, userApi } from '@renderer/store'
+import { checkedExtraTiers, qualityList, userApi } from '@renderer/store'
 import musicSdk from '@renderer/utils/musicSdk'
 import { isQualityCheckResponseSupported, selectQualityCheckSamples } from '@renderer/components/common/downloadQuality'
 
 const sources = ['wy', 'tx', 'kg', 'kw', 'mg']
 const qualities = ['128k', '320k', 'flac', 'flac24bit', 'hires', 'atmos', 'atmos_plus', 'master']
+const extraTiers = { kw: ['atmos', 'atmos_plus', 'master'], wy: ['atmos', 'atmos_plus'] }
 const createResults = () => Object.fromEntries(sources.map(source => [source, Object.fromEntries(qualities.map(quality => [quality, 'unavailable']))]))
 
 export default {
@@ -71,7 +72,7 @@ export default {
     const resetResults = () => {
       for (const source of sources) {
         for (const quality of qualities) {
-          results[source][quality] = isSourceAvailable(source) && qualityList.value[source].includes(quality)
+          results[source][quality] = isSourceAvailable(source) && (qualityList.value[source].includes(quality) || extraTiers[source]?.includes(quality))
             ? 'pending'
             : 'unavailable'
         }
@@ -82,7 +83,10 @@ export default {
       results[source][quality] = status
     }
     const checkQuality = async(source, quality, list, currentRunId) => {
-      const getMusicUrl = userApi.apis[source]?.getMusicUrl
+      const api = userApi.apis[source]
+      const getMusicUrl = api?.getMusicUrl
+      const probeExtra = extraTiers[source]?.includes(quality) && !qualityList.value[source]?.includes(quality)
+      // 搜索降级接口可能漏掉高级档位。优先精确样本，没有时仍按原策略试探。
       const musicInfos = selectQualityCheckSamples(list, quality)
       if (typeof getMusicUrl != 'function' || !musicInfos.length) {
         updateResult(source, quality, 'unavailable', currentRunId)
@@ -98,7 +102,13 @@ export default {
           cancel = request?.canceleFn
           if (typeof cancel == 'function') cancelFns.add(cancel)
           const response = await (request?.promise ?? request)
+          if (currentRunId !== runId || getMusicUrl !== userApi.apis[source]?.getMusicUrl) return
           if (isQualityCheckResponseSupported(response, quality)) {
+            if (probeExtra) {
+              const tiers = new Set(checkedExtraTiers.get(api))
+              tiers.add(quality)
+              checkedExtraTiers.set(api, [...tiers])
+            }
             updateResult(source, quality, 'supported', currentRunId)
             return
           }
@@ -107,6 +117,9 @@ export default {
         } finally {
           if (cancel) cancelFns.delete(cancel)
         }
+      }
+      if (probeExtra && currentRunId === runId && checkedExtraTiers.has(api)) {
+        checkedExtraTiers.set(api, checkedExtraTiers.get(api).filter(type => type !== quality))
       }
       updateResult(source, quality, 'unsupported', currentRunId)
     }

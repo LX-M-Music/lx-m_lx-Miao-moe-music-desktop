@@ -617,6 +617,8 @@ export default {
 }
 .searchBox {
   position: relative;
+  display: flex;
+  align-items: center;
   flex: none;
   z-index: 2;
   padding: 10px 8px 8px;
@@ -625,7 +627,6 @@ export default {
 .searchIcon {
   position: absolute;
   z-index: 1;
-  top: 18px;
   left: 16px;
   width: 13px;
   height: 13px;
@@ -639,7 +640,7 @@ export default {
 }
 .clearSearchBtn {
   position: absolute;
-  top: 15px;
+  display: flex;
   right: 13px;
   width: 20px;
   height: 20px;
@@ -874,4 +875,3 @@ export default {
 // }
 
 </style>
-

@@ -20,7 +20,7 @@ import { awaitRequest, shareRequest, throwIfRequestCancelled } from '@renderer/u
 import { createRequestCache } from '@renderer/utils/musicSdk/requestCache'
 import { isMusicFreeMediaUrl, isMusicFreeSource, MUSIC_FREE_QUALITIES } from '@common/musicFree'
 import { isQmcStreamUrl } from '@common/qmc'
-import { getDeclaredTryQualityList } from '@renderer/components/common/downloadQuality'
+import { getDeclaredTryQualityList, rememberReportedQualitySize } from '@renderer/components/common/downloadQuality'
 
 
 const otherSourceCache = createRequestCache(60000, 20)
@@ -188,15 +188,18 @@ export const getOnlineOtherSourcePicByLocal = async(musicInfo: LX.Music.MusicInf
 export const TRY_QUALITYS_LIST = ['master', 'atmos_plus', 'atmos', 'hires', 'flac24bit', 'flac', '320k'] as const
 type TryQualityType = typeof TRY_QUALITYS_LIST[number]
 
-/**
- * 构建从指定音质开始逐级降级的尝试列表
- * 例如设置为 flac24bit 时返回 [flac24bit, flac, 320k, 128k]（按音源/歌曲支持度过滤）
- */
+// 精确下载遇到降档响应时只能继续尝试同档，不能沿用播放的逐级降档策略。
+const checkExactQuality = (exact: boolean, requested: LX.Quality, actual: LX.Quality) => {
+  if (!exact || requested === actual) return
+  throw Object.assign(new Error(window.i18n.t('download__quality_mismatch', { requested, actual })), { code: 'DOWNLOAD_QUALITY_MISMATCH' })
+}
+
 // 当前激活自定义源失败后，继续尝试其他已加载、声明支持该平台的自定义源
 // （例如 QQ 平台默认用了普通源，但用户另外导入了支持 tx 的 QQ流式解密源）。
-const requestOtherCustomSourceMusicUrl = async(musicInfo: LX.Music.MusicInfoOnline, quality: LX.Quality) => {
+const requestOtherCustomSourceMusicUrl = async(musicInfo: LX.Music.MusicInfoOnline, quality: LX.Quality, exactQuality: boolean) => {
   const activeId = activeApi(appSetting, musicInfo.source)
   const seen = new Set<string>()
+  let mismatch: Error | undefined
   const candidates = [...providerStatus.values(), ...loadBalanceProviderStatus.values()]
   for (const status of candidates) {
     if (!status.status || !status.apiInfo || seen.has(status.apiInfo.id)) continue
@@ -207,19 +210,22 @@ const requestOtherCustomSourceMusicUrl = async(musicInfo: LX.Music.MusicInfoOnli
     const { apis } = createUserApiSourceApis(status.apiInfo, sendUserApiRequest, status.apiInfo.id)
     const getMusicUrl = apis[musicInfo.source]?.getMusicUrl
     if (typeof getMusicUrl !== 'function') continue
-    const declared = getDeclaredTryQualityList(quality, sourceInfo.qualitys)
+    const declared = exactQuality ? sourceInfo.qualitys.filter(type => type === quality) : getDeclaredTryQualityList(quality, sourceInfo.qualitys)
     for (const tier of declared) {
       throwIfRequestCancelled()
       try {
         const result = await awaitRequest(getMusicUrl(toOldMusicInfo(musicInfo), tier as LX.Quality))
-        if (result?.url) return result as { url: string, type: LX.Quality }
-      } catch (err) {
+        if (!result?.url) continue
+        checkExactQuality(exactQuality, quality, result.type)
+        return result as { url: string, type: LX.Quality }
+      } catch (err: any) {
         throwIfRequestCancelled()
+        if (err?.code === 'DOWNLOAD_QUALITY_MISMATCH') mismatch = err
         console.log('[custom source fallback] failed:', status.apiInfo.name, tier, err)
       }
     }
   }
-  throw new Error('all fallback custom sources failed')
+  throw mismatch ?? new Error('all fallback custom sources failed')
 }
 
 export const getTryQualityList = (highQuality: LX.Quality, musicInfo: LX.Music.MusicInfoOnline): LX.Quality[] => {
@@ -266,8 +272,13 @@ const EXTRA_QUALITY_TIERS = ['master', 'atmos_plus', 'atmos', 'hires'] as const
 
 const pendingMusicUrls = new Map()
 const requestOnlineMusicUrl = async(musicInfo: LX.Music.MusicInfoOnline, quality: LX.Quality, isRefresh: boolean) => {
-  const key = JSON.stringify([apiSource.value, musicInfo.source, musicInfo.id, quality, isRefresh])
-  return shareRequest(pendingMusicUrls, key, async() => awaitRequest(musicSdk[musicInfo.source].getMusicUrl(toOldMusicInfo(musicInfo), quality)))
+  const media = musicInfo.source === 'tx' ? [musicInfo.meta.strMediaMid, musicInfo.meta.id, musicInfo.meta.songType] : null
+  const key = JSON.stringify([apiSource.value, musicInfo.source, musicInfo.id, media, quality, isRefresh])
+  return shareRequest(pendingMusicUrls, key, async() => {
+    const result = await awaitRequest(musicSdk[musicInfo.source].getMusicUrl(toOldMusicInfo(musicInfo), quality))
+    rememberReportedQualitySize(musicInfo, quality, result)
+    return result
+  })
 }
 
 // Relay URLs and MusicFree signed URLs are session-bound. Resolve them again
@@ -283,12 +294,7 @@ export const getMaxQuality = (musicInfo: LX.Music.MusicInfoOnline, sourceQuality
   for (const q of EXTRA_QUALITY_TIERS) {
     if (musicInfo.meta._qualitys[q] && sourceQualityList.includes(q)) return q as LX.Quality
   }
-  if (musicInfo.meta._qualitys.flac24bit) {
-    for (const q of EXTRA_QUALITY_TIERS) {
-      if (sourceQualityList.includes(q)) return q as LX.Quality
-    }
-    return 'flac24bit'
-  }
+  if (musicInfo.meta._qualitys.flac24bit) return 'flac24bit'
   if (musicInfo.meta._qualitys.flac) return 'flac'
   if (musicInfo.meta._qualitys.ape) return 'ape'
   if (musicInfo.meta._qualitys.wav) return 'wav'
@@ -297,9 +303,10 @@ export const getMaxQuality = (musicInfo: LX.Music.MusicInfoOnline, sourceQuality
   return '128k'
 }
 
-export const getOnlineOtherSourceMusicUrl = async({ musicInfos, quality, onToggleSource, isRefresh, retryedSource = [], origin }: {
+export const getOnlineOtherSourceMusicUrl = async({ musicInfos, quality, onToggleSource, isRefresh, retryedSource = [], origin, exactQuality = false }: {
   musicInfos: LX.Music.MusicInfoOnline[]
   quality?: LX.Quality
+  exactQuality?: boolean
   onToggleSource: (musicInfo?: LX.Music.MusicInfoOnline) => void
   isRefresh: boolean
   retryedSource?: LX.OnlineSource[]
@@ -322,11 +329,11 @@ export const getOnlineOtherSourceMusicUrl = async({ musicInfos, quality, onToggl
     onToggleSource(musicInfo)
 
     // 该源的候选音质从高到低逐个尝试，全部失败再换下一个源
-    const tryQualitys = getTryQualityList(quality ?? appSetting['player.playQuality'], musicInfo)
+    const tryQualitys = exactQuality && quality ? [quality] : getTryQualityList(quality ?? appSetting['player.playQuality'], musicInfo)
     for (const itemQuality of tryQualitys) {
       throwIfRequestCancelled()
-      const cachedUrl = await getCachedOnlineUrl(musicInfo, itemQuality)
-      if (cachedUrl && !isRefresh) return { url: cachedUrl, musicInfo, quality: itemQuality, isFromCache: true }
+      const cachedUrl = isRefresh ? null : await getCachedOnlineUrl(musicInfo, itemQuality)
+      if (cachedUrl) return { url: cachedUrl, musicInfo, quality: itemQuality, isFromCache: true }
 
       let reqPromise
       try {
@@ -336,6 +343,7 @@ export const getOnlineOtherSourceMusicUrl = async({ musicInfos, quality, onToggl
       }
       try {
         const { url, type } = await reqPromise as { url: string, type: LX.Quality }
+        checkExactQuality(exactQuality, itemQuality, type)
         return { musicInfo, url, quality: type, isFromCache: false }
       } catch (err: any) {
         throwIfRequestCancelled()
@@ -348,7 +356,7 @@ export const getOnlineOtherSourceMusicUrl = async({ musicInfos, quality, onToggl
   throwIfRequestCancelled()
   if (origin) {
     const next = await getOtherSource(origin, isRefresh, retryedSource)
-    if (next.length) return getOnlineOtherSourceMusicUrl({ musicInfos: next, quality, onToggleSource, isRefresh, retryedSource, origin })
+    if (next.length) return getOnlineOtherSourceMusicUrl({ musicInfos: next, quality, onToggleSource, isRefresh, retryedSource, origin, exactQuality })
   }
   throw lastErr ?? new Error(window.i18n.t('toggle_source_failed'))
 }
@@ -356,9 +364,10 @@ export const getOnlineOtherSourceMusicUrl = async({ musicInfos, quality, onToggl
 /**
  * 获取在线音乐URL
  */
-export const handleGetOnlineMusicUrl = async({ musicInfo, quality, onToggleSource, isRefresh, allowToggleSource }: {
+export const handleGetOnlineMusicUrl = async({ musicInfo, quality, onToggleSource, isRefresh, allowToggleSource, exactQuality = false }: {
   musicInfo: LX.Music.MusicInfoOnline
   quality?: LX.Quality
+  exactQuality?: boolean
   isRefresh: boolean
   allowToggleSource: boolean
   onToggleSource: (musicInfo?: LX.Music.MusicInfoOnline) => void
@@ -371,12 +380,12 @@ export const handleGetOnlineMusicUrl = async({ musicInfo, quality, onToggleSourc
   if (!isMusicFreeSource(musicInfo.source) && !await window.lx.apiInitPromise[0]) throw new Error('source init failed')
 
   // 从目标音质开始逐级降级尝试，全部失败后才进入换源流程
-  const tryQualitys = getTryQualityList(quality ?? appSetting['player.playQuality'], musicInfo)
+  const tryQualitys = exactQuality && quality ? [quality] : getTryQualityList(quality ?? appSetting['player.playQuality'], musicInfo)
   let lastErr: any = new Error('get music url failed')
   for (const targetQuality of tryQualitys) {
     throwIfRequestCancelled()
-    const cachedUrl = await getCachedOnlineUrl(musicInfo, targetQuality)
-    if (cachedUrl && !isRefresh) return { url: cachedUrl, musicInfo, quality: targetQuality, isFromCache: true }
+    const cachedUrl = isRefresh ? null : await getCachedOnlineUrl(musicInfo, targetQuality)
+    if (cachedUrl) return { url: cachedUrl, musicInfo, quality: targetQuality, isFromCache: true }
 
     let reqPromise
     try {
@@ -386,6 +395,7 @@ export const handleGetOnlineMusicUrl = async({ musicInfo, quality, onToggleSourc
     }
     try {
       const { url, type } = await reqPromise as { url: string, type: LX.Quality }
+      checkExactQuality(exactQuality, targetQuality, type)
       return { musicInfo, url, quality: type, isFromCache: false }
     } catch (err: any) {
       throwIfRequestCancelled()
@@ -399,7 +409,7 @@ export const handleGetOnlineMusicUrl = async({ musicInfo, quality, onToggleSourc
   // （例如 QQ 上配置了普通源，但同时导入了支持 tx 的 QQ流式解密源），再退到其他平台。
   if (!isMusicFreeSource(musicInfo.source)) {
     try {
-      const fallback = await requestOtherCustomSourceMusicUrl(musicInfo, quality ?? appSetting['player.playQuality'])
+      const fallback = await requestOtherCustomSourceMusicUrl(musicInfo, quality ?? appSetting['player.playQuality'], exactQuality)
       return { musicInfo, url: fallback.url, quality: fallback.type ?? quality ?? appSetting['player.playQuality'], isFromCache: false }
     } catch (err) {
       throwIfRequestCancelled()
@@ -418,6 +428,7 @@ export const handleGetOnlineMusicUrl = async({ musicInfo, quality, onToggleSourc
         musicInfos: [...otherSource],
         onToggleSource,
         quality,
+        exactQuality,
         isRefresh,
         retryedSource: [musicInfo.source],
       })

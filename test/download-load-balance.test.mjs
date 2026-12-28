@@ -59,9 +59,11 @@ const appSetting = {
   'download.loadBalanceSources': [],
 }
 const providerMap = new Map()
+const store = { checkedExtraTiers: new WeakMap(), userApi: { apis: {} } }
 const calls = []
 const loader = createLoader({
-  '@renderer/core/apiSource': { loadBalanceProviderStatus: providerMap },
+  '@renderer/store': store,
+  '@renderer/core/apiSource': { loadBalanceProviderStatus: providerMap, providerStatus: new Map() },
   '@renderer/core/userApiApis': {
     createUserApiSourceApis: apiInfo => ({ apis: apiInfo.fakeApis, qualitys: {} }),
   },
@@ -81,6 +83,14 @@ const loader = createLoader({
 const load = rel => loader(path.join(srcRoot, rel))
 const common = load('common/downloadLoadBalance.ts')
 const balance = load('renderer/core/downloadLoadBalance.ts')
+test('Kuwo extra tiers follow the tested script instance only', () => {
+  const api = {}
+  store.userApi.apis.kw = api
+  store.checkedExtraTiers.set(api, ['atmos', 'master'])
+  assert.deepEqual(balance.getDownloadTiers('kw', ['flac']), ['flac', 'atmos', 'master'])
+  store.userApi.apis.kw = {}
+  assert.deepEqual(balance.getDownloadTiers('kw', ['flac']), ['flac'])
+})
 const builder = load('renderer/core/userApiApis.ts')
 
 const all = ['128k', '320k', 'flac', 'flac24bit', 'hires', 'atmos', 'atmos_plus', 'master']
@@ -195,6 +205,18 @@ test('requested quality degrades to what each pool source declared; disabled ret
   assert.equal(await balance.getDownloadLoadBalanceUrl({ musicInfo, quality: 'master' }), null)
   assert.equal(calls.length, 0)
   appSetting['download.loadBalance'] = true
+})
+
+test('an exact request never initiates the lower-quality pool passes', async() => {
+  appSetting['download.loadBalance'] = true
+  appSetting['download.loadBalanceSources'] = ['wy:user_api_a', 'wy:user_api_b']
+  providerMap.clear()
+  calls.length = 0
+  providerMap.set('user_api_a', makeStatus('user_api_a', 'A', all, async() => ({ url: 'lower', type: 'atmos' })))
+  providerMap.set('user_api_b', makeStatus('user_api_b', 'B', ['atmos'], async() => ({ url: 'lower', type: 'atmos' })))
+  balance.resetDownloadLoadBalanceRuntime()
+  assert.equal(await balance.getDownloadLoadBalanceResult({ musicInfo, quality: 'master', exactQuality: true }), null)
+  assert.deepEqual(calls.map(call => [call.id, call.type]), [['user_api_a', 'master']])
 })
 
 test('runtime API builder sends an explicit apiId only for pooled requests', async() => {
