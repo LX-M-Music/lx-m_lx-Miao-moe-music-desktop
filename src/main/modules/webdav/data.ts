@@ -1,11 +1,11 @@
 import { createHash } from 'node:crypto'
 import defaultSetting from '@common/defaultSetting'
-import { LIST_IDS, QUALITYS } from '@common/constants'
+import { LIST_IDS } from '@common/constants'
 import { WebDAVError } from './errors'
 import { isMusicFreeSource } from '@common/musicFree'
 import { COOKIE_PLATFORMS, normalizeCookies, normalizeMusicFreeRecords, normalizeUserApis } from './portableData'
 
-export const SECTIONS: LX.WebDAV.Section[] = ['playlists', 'downloadHistory', 'downloadTasks', 'settings', 'cookies', 'userApi', 'musicfree', 'dislike']
+export const SECTIONS: LX.WebDAV.Section[] = ['playlists', 'settings', 'cookies', 'userApi', 'musicfree', 'dislike']
 export const selectedSections = (setting: LX.AppSetting) => SECTIONS.filter(section => setting[`sync.webdav.${section}`])
 const isRecord = (value: unknown): value is Record<string, unknown> => value != null && typeof value == 'object' && !Array.isArray(value)
 const finite = (value: unknown): value is number => typeof value == 'number' && Number.isFinite(value)
@@ -46,10 +46,10 @@ export const portableSettings = (settings: Partial<LX.AppSetting>): Partial<LX.A
   return result
 }
 
-const validMusic = (value: unknown, onlineOnly = false): value is LX.Music.MusicInfo => {
+const validMusic = (value: unknown): value is LX.Music.MusicInfo => {
   if (!isRecord(value) || typeof value.id != 'string' || !value.id || typeof value.name != 'string' || typeof value.singer != 'string') return false
   if (value.interval != null && typeof value.interval != 'string') return false
-  if (!['kw', 'kg', 'tx', 'wy', 'mg', ...(onlineOnly ? [] : ['local'])].includes(String(value.source)) && !isMusicFreeSource(value.source)) return false
+  if (!['kw', 'kg', 'tx', 'wy', 'mg', 'local'].includes(String(value.source)) && !isMusicFreeSource(value.source)) return false
   const meta = value.meta
   if (!isRecord(meta) || !['string', 'number'].includes(typeof meta.songId) || typeof meta.albumName != 'string') return false
   if (isMusicFreeSource(value.source) && !isRecord(meta.musicfree)) return false
@@ -97,48 +97,6 @@ export const normalizePlaylists = (playlists: LX.Sync.List.ListData): LX.Sync.Li
   })),
 })
 
-export const isCompleted = (task: LX.Download.ListItem) => task.isComplate || task.status == 'completed'
-
-// Only task identity and music metadata travel between machines. URLs and partial files expire or belong to a different machine.
-export const portableDownloads = (tasks: LX.Download.ListItem[]): LX.Download.ListItem[] => tasks.map(task => {
-  const completed = isCompleted(task)
-  return {
-    id: task.id,
-    isComplate: completed,
-    status: completed ? 'completed' : 'pause',
-    statusText: '',
-    downloaded: 0,
-    total: 0,
-    progress: completed ? 100 : 0,
-    speed: '',
-    writeQueue: 0,
-    metadata: {
-      musicInfo: task.metadata.musicInfo,
-      quality: task.metadata.quality,
-      ext: task.metadata.ext,
-      fileName: task.metadata.fileName,
-      url: null,
-      filePath: '',
-    },
-  }
-})
-
-const validDownloads = (value: unknown, completed: boolean): value is LX.Download.ListItem[] => {
-  if (!Array.isArray(value)) return false
-  const ids = new Set<string>()
-  return value.every(task => {
-    if (!isRecord(task) || typeof task.id != 'string' || !task.id || ids.has(task.id)) return false
-    if (typeof task.isComplate != 'boolean' || !['run', 'waiting', 'pause', 'error', 'completed'].includes(String(task.status))) return false
-    if ((task.isComplate || task.status == 'completed') != completed) return false
-    const meta = task.metadata
-    if (!isRecord(meta) || !validMusic(meta.musicInfo, true) || !QUALITYS.some(quality => quality == meta.quality)) return false
-    // eslint-disable-next-line no-control-regex -- Download names must be plain filenames without control characters.
-    if (!['mp3', 'flac', 'wav', 'ape', 'ogg', 'aac', 'm4a'].includes(String(meta.ext)) || typeof meta.fileName != 'string' || !meta.fileName || /[/\\\x00-\x1f]/.test(meta.fileName) || meta.fileName == '.' || meta.fileName == '..') return false
-    ids.add(task.id)
-    return true
-  })
-}
-
 const checkPortable = (validate: () => unknown) => {
   try { validate(); return true } catch { return false }
 }
@@ -150,8 +108,6 @@ export const validateData = (data: LX.WebDAV.Data, sections: LX.WebDAV.Section[]
     let valid = false
     switch (section) {
       case 'playlists': valid = validPlaylists(value); break
-      case 'downloadHistory': valid = validDownloads(value, true); break
-      case 'downloadTasks': valid = validDownloads(value, false); break
       case 'settings':
         valid = isRecord(value)
         if (valid) portableSettings(value as Partial<LX.AppSetting>)
@@ -174,7 +130,7 @@ export const parseSnapshot = (content: string): LX.WebDAV.Snapshot => {
   return value as unknown as LX.WebDAV.Snapshot
 }
 
-// Object key order and transient progress must not look like edits on another device.
+// Object key order must not look like edits on another device.
 const canonical = (value: unknown): string => {
   if (Array.isArray(value)) return `[${value.map(canonical).join(',')}]`
   if (isRecord(value)) return `{${Object.keys(value).sort().filter(key => value[key] !== undefined).map(key => `${JSON.stringify(key)}:${canonical(value[key])}`).join(',')}}`
@@ -189,12 +145,10 @@ export const normalizeData = (data: LX.WebDAV.Data, sections: LX.WebDAV.Section[
     switch (section) {
       case 'playlists': result.playlists = normalizePlaylists(data.playlists!); break
       case 'settings': result.settings = portableSettings(data.settings!); break
-      case 'downloadHistory': result.downloadHistory = portableDownloads(data.downloadHistory!); break
-      case 'downloadTasks': result.downloadTasks = portableDownloads(data.downloadTasks!); break
       case 'cookies': result.cookies = normalizeCookies(data.cookies!); break
       case 'userApi': result.userApi = normalizeUserApis(data.userApi!); break
       case 'musicfree': result.musicfree = normalizeMusicFreeRecords(data.musicfree!); break
-      default: Object.assign(result, { [section]: data[section] }); break
+      case 'dislike': result.dislike = data.dislike; break
     }
   }
   return result

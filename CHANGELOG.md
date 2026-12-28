@@ -6,6 +6,10 @@ Project versioning adheres to [Semantic Versioning](http://semver.org/).
 Commit convention is based on [Conventional Commits](http://conventionalcommits.org).
 Change log format is based on [Keep a Changelog](http://keepachangelog.com/).
 
+## [未发布]
+
+- 参考上游 PR #24，下载任务和下载历史改为仅在本机维护，仍可通过本地备份恢复。WebDAV 同步不再要求暂停下载，也不会清除旧云端快照里的下载字段。
+
 ## [LX-M 2.12.2] - 2026-12-28
 
 ### 音质显示与歌单

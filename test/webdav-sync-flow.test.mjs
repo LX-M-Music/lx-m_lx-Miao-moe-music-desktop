@@ -163,7 +163,7 @@ const worker = {
     env.restores.push({ data: clone(data), files: clone(files), sections: [...sections], revision })
     if (env.failRestore) throw Object.assign(new Error('simulated worker failure'), { code: 'E_WORKER_TEST' })
     if (revision !== env.revision) throw Object.assign(new Error('local_changed'), { code: 'local_changed' })
-    return { hashes: {} }
+    return { dislike: data.dislike }
   },
 }
 const writeProtectedConfig = async(filePath, value) => {
@@ -236,8 +236,6 @@ const baseSetting = overrides => ({
   'sync.webdav.directory': 'lx-music',
   'sync.webdav.playlistsDirectory': 'LX_Music',
   'sync.webdav.playlists': false,
-  'sync.webdav.downloadHistory': false,
-  'sync.webdav.downloadTasks': false,
   'sync.webdav.settings': false,
   'sync.webdav.dislike': false,
   'sync.webdav.cookies': false,
@@ -287,6 +285,73 @@ const reset = (overrides = {}, sourceState = {}) => {
 }
 const snapshot = data => JSON.stringify({ type: 'lx-music-webdav', version: 1, updatedAt: 1700000000000, data })
 const run = operation => webdav.runWebDAV(operation)
+
+test('active downloads do not block WebDAV, but local backup still guards and restores download records', async() => {
+  let tasks = [{ id: 'local', status: 'run' }]
+  let reads = 0
+  let rules = 'before'
+  const db = loadModule(path.join(srcRoot, 'main/worker/dbService/backup.ts'), {
+    './db': { getDB: () => ({ exec() {}, prepare: () => ({ run() {}, all: () => [] }) }) },
+    '@common/backup': { BackupError },
+    '@common/utils/nodejs': {},
+    '@common/utils/atomicFile': { writeFileAtomic: fs.promises.writeFile },
+    './modules/list': { getAllUserList: () => [], getListMusics: () => [], resetListCache() {} },
+    './modules/download': {
+      getDownloadList: () => { reads++; return clone(tasks) },
+      downloadListReplace: rows => { tasks = rows }, resetDownloadCache() {},
+    },
+    './modules/lyric': {}, './library': { readLibraryBackup: () => ({}) },
+    './modules/dislike_list': { getDislikeListInfo: () => ({ rules }), dislikeInfoOverwrite: value => { rules = value } },
+  })
+  const captured = db.webdavRead(['dislike'])
+  await db.webdavRestore(tempRoot, { dislike: 'after' }, [], ['dislike'], captured.revision)
+  assert.equal(rules, 'after')
+  assert.equal(reads, 0)
+  assert.deepEqual(db.backupRead().downloads, tasks)
+  const data = { downloads: [{ id: 'restored', status: 'pause' }] }
+  await assert.rejects(db.backupRestore(tempRoot, data, []), /downloads_running/)
+  tasks[0].status = 'pause'
+  const restored = await db.backupRestore(tempRoot, data, [])
+  assert.deepEqual(restored.downloads.map(row => row.id), ['local', 'restored'])
+})
+
+test('legacy download data stays untouched on the server and never reaches local restore', async() => {
+  const flags = { 'sync.webdav.downloadHistory': true, 'sync.webdav.downloadTasks': true }
+  reset(flags)
+  assert.equal((await run('sync')).error, 'empty_selection')
+  assert.equal(env.uploads.length, 0)
+  reset({ ...flags, 'sync.webdav.cookies': true, 'cookie.wy': 'local' })
+  const legacy = { downloadHistory: [{ id: 'old' }], downloadTasks: { unknown: 'old format' } }
+  env.remote = snapshot(legacy)
+  const upload = await run('upload')
+  assert.deepEqual(upload.uploaded, ['cookies'])
+  const { cookies, ...preserved } = JSON.parse(env.remote).data
+  assert.equal(cookies.wy, 'local')
+  assert.deepEqual(preserved, legacy)
+  env.remote = snapshot({ ...legacy, cookies: { wy: 'remote' } })
+  const download = await run('download')
+  assert.deepEqual(download.downloaded, ['cookies'])
+  assert.equal(global.lx.appSetting['cookie.wy'], 'remote')
+  for (const { data, sections } of env.restores) {
+    for (const key of Object.keys(legacy)) {
+      assert.equal(Object.hasOwn(data, key), false)
+      assert.equal(sections.includes(key), false)
+    }
+  }
+  assert.deepEqual(Object.keys(getStore('webdav').get('baseline').data), ['cookies'])
+})
+
+test('retired download conflicts are hidden without losing the last successful sync time', async() => {
+  reset({ 'sync.webdav.settings': true })
+  await getStore('webdav-status').set('lastResult', {
+    operation: 'sync', success: false, error: 'downloads_running', uploaded: [], downloaded: [], time: 200, lastSuccess: 100,
+    conflictSnapshot: { items: { downloadTasks: {} } },
+  })
+  const status = webdav.getWebDAVLastResult()
+  assert.equal(status.lastSuccess, 100)
+  assert.equal(status.error, undefined)
+  assert.deepEqual(status.conflictSnapshot.items, {})
+})
 
 test('cookies are uploaded and downloaded through the ordinary snapshot, using the vault for writes', { timeout: 5000 }, async() => {
   reset({ 'sync.webdav.cookies': true, 'cookie.wy': 'local-wy', 'cookie.tx': 'local-tx', 'cookie.kg': 'local-kg' })

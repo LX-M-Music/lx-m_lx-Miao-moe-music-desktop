@@ -40,7 +40,7 @@ let downloadMutations = 0
 let pendingTaskUpdate: Promise<unknown> = Promise.resolve()
 const checkDownloadSyncLock = () => {
   if (!downloadSyncLocked) return false
-  showToast(window.i18n.t('setting__sync_webdav_error_busy'), { error: true })
+  showToast(window.i18n.t('setting__backup_error_busy'), { error: true })
   return true
 }
 
@@ -88,7 +88,7 @@ const prepareDownloadList = (list: LX.Download.ListItem[]) => {
   return list
 }
 
-/** Keep worker writes and UI task actions outside a WebDAV restore. */
+/** Keep worker writes and UI task actions outside local backup restoration. */
 export const withDownloadListSync = async<T>(action: () => Promise<T>): Promise<T> => {
   if (downloadSyncLocked || downloadMutations) throw new Error('downloads_running')
   downloadSyncLocked = true

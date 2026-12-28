@@ -12,7 +12,7 @@ import { editedLyricAdd, editedLyricRemove, getEditedLyric } from './modules/lyr
 import { readLibraryBackup, restoreLibraryBackup } from './library'
 import { getDislikeListInfo, dislikeInfoOverwrite } from './modules/dislike_list'
 import { syncRevision } from './syncRevision'
-import { hash, portableDownloads, isCompleted, validateData } from '../../modules/webdav/data'
+import { validateData } from '../../modules/webdav/data'
 import { WebDAVError } from '../../modules/webdav/errors'
 import type { AppliedPlaylistWrite } from '../../modules/webdav/playlistRecovery'
 import { isPrivatePlaylistId, retainPrivatePlaylists } from '@common/privatePlaylists'
@@ -155,11 +155,6 @@ export const webdavRead = (sections: LX.WebDAV.Section[], playlistTarget?: strin
     }
   }
   if (sections.includes('dislike')) data.dislike = getDislikeListInfo().rules
-  if (sections.some(section => section === 'downloadHistory' || section === 'downloadTasks')) {
-    const tasks = getDownloadList()
-    if (sections.includes('downloadHistory')) data.downloadHistory = tasks.filter(isCompleted)
-    if (sections.includes('downloadTasks')) data.downloadTasks = tasks.filter(task => !isCompleted(task))
-  }
   const marker = playlistTarget ? getDB().prepare('SELECT field_value FROM db_info WHERE field_name = ?').get(playlistMarker(playlistTarget)) as { field_value: string } | undefined : undefined
   return {
     data,
@@ -173,23 +168,6 @@ export const webdavRestore = async(root: string, data: LX.WebDAV.Data, files: Ba
   if (syncRevision(sections) !== revision) throw new WebDAVError('local_changed')
   validateData(data, sections)
   return restoreTransaction(root, files, async() => {
-    const hashes: Partial<Record<LX.WebDAV.Section, string>> = {}
-    if (data.downloadHistory !== undefined || data.downloadTasks !== undefined) {
-      const current = getDownloadList()
-      if (current.some(task => task.status === 'run' || task.status === 'waiting')) throw new WebDAVError('downloads_running')
-      const byId = new Map(current.map(task => [task.id, task]))
-      const retained = current.filter(task => isCompleted(task) ? data.downloadHistory === undefined : data.downloadTasks === undefined)
-      const ids = new Set(retained.map(task => task.id))
-      for (const task of [...(data.downloadHistory ?? []), ...(data.downloadTasks ?? [])]) {
-        if (ids.has(task.id)) continue
-        ids.add(task.id)
-        const local = byId.get(task.id)
-        retained.push({ ...task, metadata: { ...task.metadata, filePath: local && isCompleted(local) === isCompleted(task) ? local.metadata.filePath : '' } })
-      }
-      downloadListReplace(retained)
-      if (data.downloadHistory !== undefined) hashes.downloadHistory = hash(portableDownloads(retained.filter(isCompleted)))
-      if (data.downloadTasks !== undefined) hashes.downloadTasks = hash(portableDownloads(retained.filter(task => !isCompleted(task))))
-    }
     if (data.playlists) {
       const local = {
         defaultList: getListMusics(LIST_IDS.DEFAULT),
@@ -207,6 +185,6 @@ export const webdavRestore = async(root: string, data: LX.WebDAV.Data, files: Ba
     }
     if (data.dislike !== undefined) await dislikeInfoOverwrite(data.dislike)
     // Return only canonicalized values, not another copy of the entire library.
-    return { dislike: data.dislike !== undefined ? getDislikeListInfo().rules : undefined, hashes }
+    return { dislike: data.dislike !== undefined ? getDislikeListInfo().rules : undefined }
   })
 }

@@ -1,6 +1,6 @@
 declare namespace LX {
   namespace WebDAV {
-    type Section = 'playlists' | 'downloadHistory' | 'downloadTasks' | 'settings' | 'cookies' | 'userApi' | 'musicfree' | 'dislike'
+    type Section = 'playlists' | 'settings' | 'cookies' | 'userApi' | 'musicfree' | 'dislike'
     // The five platform account cookies. Every key is always present; an empty
     // string is a valid value and lets a download clear that platform's cookie.
     interface Cookies {
@@ -21,7 +21,7 @@ declare namespace LX {
       local: string
       remote: string
     }
-    interface ConflictSnapshot { identity: string, coupledDownloads?: boolean, items: Partial<Record<Section, ConflictVersion>> }
+    interface ConflictSnapshot { identity: string, items: Partial<Record<Section, ConflictVersion>> }
     interface Resolution {
       selection: Partial<Record<Section, ConflictSide>>
       expected: ConflictSnapshot
@@ -29,8 +29,7 @@ declare namespace LX {
     }
     type Request = Exclude<Operation, 'resolve'> |
     { operation: 'test', config: ConnectionConfig } |
-    { operation: 'sync', skipDownloadRestore: true } |
-    { operation: 'resolve', resolution: Resolution, skipDownloadRestore?: boolean }
+    { operation: 'resolve', resolution: Resolution }
 
     interface Config {
       url: string
@@ -45,8 +44,6 @@ declare namespace LX {
 
     interface Data {
       playlists?: LX.Sync.List.ListData
-      downloadHistory?: LX.Download.ListItem[]
-      downloadTasks?: LX.Download.ListItem[]
       settings?: Partial<LX.AppSetting>
       cookies?: Cookies
       userApi?: LX.UserApi.UserApiInfoFull[]
@@ -64,7 +61,7 @@ declare namespace LX {
 
     type ErrorCode = 'invalid_config' | 'disabled' | 'empty_selection' | 'busy' | 'network' | 'timeout'
     | 'auth' | 'http' | 'invalid_data' | 'too_large' | 'redirect' | 'conflict' | 'playlist_removals' | 'remote_changed'
-    | 'local_changed' | 'missing_remote' | 'missing_sections' | 'missing_validator' | 'downloads_running' | 'local_error'
+    | 'local_changed' | 'missing_remote' | 'missing_sections' | 'missing_validator' | 'local_error'
 
     interface Result {
       success: boolean

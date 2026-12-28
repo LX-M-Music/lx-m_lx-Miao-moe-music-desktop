@@ -798,8 +798,6 @@ declare global {
       /** 自动同步间隔，单位为分钟 */
       'sync.webdav.interval': number
       'sync.webdav.playlists': boolean
-      'sync.webdav.downloadHistory': boolean
-      'sync.webdav.downloadTasks': boolean
       'sync.webdav.settings': boolean
       'sync.webdav.dislike': boolean
       /** 平台账号 Cookie（网易云、QQ、酷狗、酷我、咪咕） */

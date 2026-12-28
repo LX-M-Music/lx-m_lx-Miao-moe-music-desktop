@@ -1,7 +1,6 @@
 import { reactive } from '@common/utils/vueTools'
 import { runWebDAV, getWebDAVLastResult, getUserApiList, getSetting } from '@renderer/utils/ipc'
 import { appSetting, initSetting } from './setting'
-import { withDownloadListSync } from './download/action'
 import { errorForTransport } from '@common/utils/errorMessage'
 import { beginSync, finishSync } from './syncStatus'
 import { userApi } from './index'
@@ -9,6 +8,9 @@ import { reloadUserApis } from '@renderer/core/apiSource'
 import { applyMusicFreeUpdate } from './musicFree'
 import { MUSIC_FREE_IPC, type MusicFreePlugin } from '@common/musicFree'
 import { rendererInvoke } from '@common/rendererIpc'
+
+export const sections = ['playlists', 'settings', 'cookies', 'userApi', 'musicfree', 'dislike'] as const
+export const selectedSections = () => sections.filter(section => appSetting[`sync.webdav.${section}`])
 
 export const webdav = reactive<{
   busy: boolean
@@ -95,22 +97,7 @@ export const runWebDAVAction = async(operation: LX.WebDAV.Operation, resolution?
   if (operation !== 'inspect') beginSync(key, operation === 'test' ? 'WebDAV 连接测试' : 'WebDAV')
   let result: LX.WebDAV.Result
   try {
-    const applyDownloads = ((operation === 'sync' || operation === 'download') &&
-      (appSetting['sync.webdav.downloadHistory'] || appSetting['sync.webdav.downloadTasks'])) ||
-      (operation === 'resolve' && (resolution?.selection.downloadHistory === 'remote' || resolution?.selection.downloadTasks === 'remote'))
-    if (!applyDownloads) result = await runWebDAV(operation, resolution, false, testConfig)
-    else {
-      let sent = false
-      try {
-        result = await withDownloadListSync(async() => {
-          sent = true
-          return runWebDAV(operation, resolution)
-        })
-      } catch (error) {
-        if (sent || operation === 'download' || !(error instanceof Error) || error.message !== 'downloads_running') throw error
-        result = await runWebDAV(operation, resolution, true)
-      }
-    }
+    result = await runWebDAV(operation, resolution, testConfig)
     await refreshDownloaded(result)
   } catch (error) {
     result = {
@@ -119,7 +106,7 @@ export const runWebDAVAction = async(operation: LX.WebDAV.Operation, resolution?
       time: Date.now(),
       uploaded: [],
       downloaded: [],
-      error: error instanceof Error && error.message === 'downloads_running' ? 'downloads_running' : 'local_error',
+      error: 'local_error',
       diagnostic: errorForTransport(error).message,
     }
   } finally {

@@ -83,7 +83,9 @@ const mfRecord = () => ({
 })
 
 test('new sections are opt-in and selectedSections understands their keys', () => {
-  assert.deepEqual(SECTIONS, ['playlists', 'downloadHistory', 'downloadTasks', 'settings', 'cookies', 'userApi', 'musicfree', 'dislike'])
+  assert.deepEqual(SECTIONS, ['playlists', 'settings', 'cookies', 'userApi', 'musicfree', 'dislike'])
+  assert.deepEqual(selectedSections({ ...defaultSetting, 'sync.webdav.downloadHistory': true, 'sync.webdav.downloadTasks': true }), ['playlists'])
+  assert.deepEqual(normalizeData({ downloadHistory: [1], downloadTasks: [2] }, SECTIONS), {})
   for (const key of ['cookies', 'userApi', 'musicfree']) assert.equal(defaultSetting[`sync.webdav.${key}`], false)
   assert.deepEqual(selectedSections(defaultSetting), ['playlists'])
   assert.deepEqual(selectedSections({ ...defaultSetting, 'sync.webdav.cookies': true, 'sync.webdav.userApi': true, 'sync.webdav.musicfree': true, 'sync.webdav.playlists': false }), ['cookies', 'userApi', 'musicfree'])

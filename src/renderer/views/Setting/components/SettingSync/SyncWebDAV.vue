@@ -24,7 +24,7 @@
       <p v-if="saveError" class="p small" role="alert">{{ saveError }}</p>
       <p v-if="sourceStatus" class="p small scroll" :class="$style.sourceStatus" role="status" aria-live="polite">{{ sourceStatus }}</p>
 
-      <h3 id="sync_webdav_items">{{ $t('setting__sync_webdav_items') }}<svg-icon class="help-icon" name="help-circle-outline" :aria-label="$t('setting__sync_webdav_download_tip') + '\n' + $t('setting__sync_webdav_settings_tip')" /></h3>
+      <h3 id="sync_webdav_items">{{ $t('setting__sync_webdav_items') }}<svg-icon class="help-icon" name="help-circle-outline" :aria-label="$t('setting__sync_webdav_settings_tip')" /></h3>
       <div :class="$style.options">
         <base-checkbox
           v-for="section in sections" :id="'setting_sync_webdav_' + section" :key="section" :disabled="disabled"
@@ -85,27 +85,22 @@
               <p v-if="conflict.kind === 'order'">{{ $t('setting__sync_webdav_playlist_order_hint') }}</p>
             </fieldset>
           </section>
-          <fieldset v-for="group in conflictGroups" :key="group[0]" :class="$style.conflictGroup" :disabled="webdav.busy">
-            <legend>{{ group.map(section => $t('setting__sync_webdav_item_' + section)).join(' / ') }}</legend>
-            <p v-if="group[0] === 'playlists' && !preview?.conflictSnapshot?.items.playlists?.remoteMissing">{{ $t('setting__sync_webdav_playlist_no_base') }}</p>
+          <fieldset v-for="section in conflictSections" :key="section" :class="$style.conflictGroup" :disabled="webdav.busy">
+            <legend>{{ $t('setting__sync_webdav_item_' + section) }}</legend>
+            <p v-if="section === 'playlists' && !preview?.conflictSnapshot?.items.playlists?.remoteMissing">{{ $t('setting__sync_webdav_playlist_no_base') }}</p>
             <div :class="$style.conflictSides">
-              <label v-for="side in conflictSides" :key="side" :class="[$style.conflictSide, { [$style.chosen]: choices[group[0]] === side }]">
+              <label v-for="side in conflictSides" :key="side" :class="[$style.conflictSide, { [$style.chosen]: choices[section] === side }]">
                 <span :class="$style.conflictSideTitle">
-                  <input type="radio" :name="'webdav-conflict-' + group[0]" :value="side" :checked="choices[group[0]] === side" :disabled="side === 'remote' && group.some(section => preview?.conflictSnapshot?.items[section]?.remoteMissing)" @change="chooseConflict(group, side)" />
+                  <input type="radio" :name="'webdav-conflict-' + section" :value="side" :checked="choices[section] === side" :disabled="side === 'remote' && preview?.conflictSnapshot?.items[section]?.remoteMissing" @change="choices[section] = side" />
                   {{ $t('setting__sync_webdav_conflict_' + side) }}
                 </span>
-                <span v-if="side === 'remote' && group.some(section => preview?.conflictSnapshot?.items[section]?.remoteMissing)">{{ $t('setting__sync_webdav_conflict_missing') }}</span>
-                <template v-else>
-                  <template v-for="section in group" :key="section">
-                    <span v-if="group.length > 1">{{ $t('setting__sync_webdav_item_' + section) }}</span>
-                    <ul v-if="preview?.conflictDetails?.[section]?.[side]?.length">
-                      <li v-for="(summary, index) in preview?.conflictDetails?.[section]?.[side]" :key="index">{{ section === 'settings' ? settingSummary(summary) : summary }}</li>
-                    </ul>
-                  </template>
-                </template>
+                <span v-if="side === 'remote' && preview?.conflictSnapshot?.items[section]?.remoteMissing">{{ $t('setting__sync_webdav_conflict_missing') }}</span>
+                <ul v-else-if="preview?.conflictDetails?.[section]?.[side]?.length">
+                  <li v-for="(summary, index) in preview?.conflictDetails?.[section]?.[side]" :key="index">{{ section === 'settings' ? settingSummary(summary) : summary }}</li>
+                </ul>
               </label>
             </div>
-            <SyncDiffPanel v-if="group[0] === 'playlists'" :diff="preview?.diff" :title="$t('setting__sync_webdav_diff_title')" :expanded="preview?.diff?.changes.some(change => change.detailKind === 'order' || change.detailKind === 'metadata') === true" />
+            <SyncDiffPanel v-if="section === 'playlists'" :diff="preview?.diff" :title="$t('setting__sync_webdav_diff_title')" :expanded="preview?.diff?.changes.some(change => change.detailKind === 'order' || change.detailKind === 'metadata') === true" />
           </fieldset>
         </div>
         <div :class="$style.conflictActions">
@@ -124,13 +119,12 @@ import { computed, reactive, ref, shallowRef, watch } from '@common/utils/vueToo
 import { appSetting } from '@renderer/store/setting'
 import { importWebDAVSourceBackup } from '@renderer/core/customSourceImport'
 import { getWebDAVLastResult, readWebDAVSourceBackup, updateSetting } from '@renderer/utils/ipc'
-import { webdav, runWebDAVAction, buildWebDAVResolution, webdavErrorMessage } from '@renderer/store/webdav'
+import { webdav, runWebDAVAction, buildWebDAVResolution, webdavErrorMessage, sections, selectedSections } from '@renderer/store/webdav'
 import { useI18n } from '@renderer/plugins/i18n'
 import { dialog } from '@renderer/plugins/Dialog'
 import SyncDiffPanel from '@renderer/components/common/SyncDiffPanel.vue'
 
 const t = useI18n()
-const sections = ['playlists', 'downloadHistory', 'downloadTasks', 'settings', 'cookies', 'userApi', 'musicfree', 'dislike'] as const
 const connectionKeys = ['url', 'username', 'password', 'directory', 'playlistsDirectory'] as const
 const form = reactive({ url: '', username: '', password: '', directory: '', playlistsDirectory: '' })
 for (const key of connectionKeys) watch(() => appSetting[`sync.webdav.${key}`], value => { form[key] = value }, { immediate: true })
@@ -150,7 +144,7 @@ const lastSuccessTime = computed(() => {
 })
 const disabled = computed(() => saving.value || webdav.busy || sourceImporting.value)
 const dirty = computed(() => connectionKeys.some(key => form[key] != appSetting[`sync.webdav.${key}`]))
-const selected = computed(() => sections.filter(section => appSetting[`sync.webdav.${section}`]))
+const selected = computed(selectedSections)
 const sectionEnabled = (section: LX.WebDAV.Section) => appSetting[`sync.webdav.${section}`]
 const canSync = computed(() => appSetting['sync.webdav.enable'] && selected.value.length && form.url.trim())
 const sectionNames = (items: readonly LX.WebDAV.Section[]) => items.map(section => t(`setting__sync_webdav_item_${section}`)).join(t('sync_diff__list_separator'))
@@ -184,6 +178,7 @@ const statusText = computed(() => {
   if (!result) return t('setting__sync_webdav_idle')
   if (result.operation === 'test' && result.success) return t('setting__sync_webdav_test_success')
   const count = result.operation === 'test' ? 0 : pendingCount.value
+  if (!result.time && !count) return t('setting__sync_webdav_idle')
   const merged = result.playlistsMerged === true
   const totals = {
     uploaded: result.uploaded.length,
@@ -240,16 +235,6 @@ const playlistConflicts = computed(() => preview.value?.conflictSnapshot?.items.
 const playlistRemaining = computed(() => playlistConflicts.value.filter(({ id }) => playlistChoices.value[id] === undefined).length)
 const conflictSections = computed(() => sections.filter(section => (section !== 'playlists' || !playlistConflicts.value.length) &&
   preview.value?.conflictSnapshot?.items[section] && preview.value.conflictDetails?.[section]))
-const conflictGroups = computed(() => {
-  const items = conflictSections.value
-  if (!preview.value?.conflictSnapshot?.coupledDownloads || !items.includes('downloadHistory') || !items.includes('downloadTasks')) return items.map(section => [section])
-  return items.filter(section => section !== 'downloadTasks').map(section => section === 'downloadHistory'
-    ? [section, 'downloadTasks' as const]
-    : [section])
-})
-const chooseConflict = (group: LX.WebDAV.Section[], side: typeof conflictSides[number]) => {
-  for (const section of group) choices.value[section] = side
-}
 const submission = computed(() => buildWebDAVResolution(preview.value, choices.value, playlistChoices.value))
 const chosenSections = computed(() => sections.filter(section => submission.value?.selection[section] !== undefined ||
   (section === 'playlists' && submission.value?.playlistChoices !== undefined)))
