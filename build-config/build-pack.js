@@ -6,6 +6,15 @@ const afterPack = require('./build-after-pack')
 const isWin7Build = require('../package.json').lxBuildTarget === 'win7'
 const win7Electron = require('./win7/profile.cjs').electron
 
+// Actions 的 GITHUB_TOKEN 仅适用于当前仓库；本机打包保留原更新源。
+const releaseRepository = process.env.GITHUB_ACTIONS === 'true'
+  ? process.env.GITHUB_REPOSITORY
+  : 'Miao-moe/lx-Miao-moe-music-desktop'
+if (!releaseRepository || !/^[\w-]+\/[\w.-]+$/.test(releaseRepository)) {
+  throw new Error('Expected GITHUB_REPOSITORY in owner/repo format')
+}
+const [owner, repo] = releaseRepository.split('/')
+
 /**
 * @type {import('electron-builder').Configuration}
 * @see https://www.electron.build/configuration/configuration
@@ -60,8 +69,8 @@ const options = {
   publish: [
     {
       provider: 'github',
-      owner: 'Miao-moe',
-      repo: 'lx-Miao-moe-music-desktop',
+      owner,
+      repo,
       ...(isWin7Build ? { channel: 'win7' } : {}),
     },
   ],
