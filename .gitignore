@@ -122,3 +122,6 @@ kaifamoshi.cmd
 build_pack.cmd
 
 src/**/*-internal.js
+
+# LX-M Next 渲染层构建产物
+/dist-next/
