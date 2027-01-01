@@ -30,6 +30,36 @@ const eventNames = Object.values(EVENT_NAMES)
 const events = {
   request: null,
 }
+
+// v3：脚本用 lx.declare() 声明自己支持哪些平台 / 动作 / 音质。
+// 没声明的脚本仍按 v2 的老路走（lx.send('inited', { sources })）。
+let declaredSources = null
+
+// 合法的音质档位（全局，不再按平台区分 —— 平台差异由音源自己声明）
+const allQualitys = ['128k', '320k', 'flac', 'flac24bit', 'hires', 'atmos', 'atmos_plus', 'master']
+const allActions = ['musicUrl', 'lyric', 'pic']
+
+/**
+ * 校验并归一化音源声明的能力。
+ * 只做合法性校验，不按平台猜测上限（那是 v2 的老做法）。
+ */
+const normalizeSources = (sources) => {
+  if (!sources || typeof sources !== 'object') return null
+  const result = {}
+  for (const source of allSources) {
+    const declared = sources[source]
+    if (!declared || typeof declared !== 'object') continue
+    const actions = Array.isArray(declared.actions) ? declared.actions.filter(a => allActions.includes(a)) : []
+    const qualitys = Array.isArray(declared.qualitys) ? declared.qualitys.filter(q => allQualitys.includes(q)) : []
+    if (!actions.length) continue
+    result[source] = {
+      type: 'music',
+      actions,
+      qualitys: source == 'local' ? [] : qualitys,
+    }
+  }
+  return Object.keys(result).length ? result : null
+}
 const allSources = ['kw', 'kg', 'tx', 'wy', 'mg', 'local']
 // 自定义源可以为任意在线平台声明全部 LX 合法音质档位；local 仍无音质档位。
 const allOnlineQualitys = ['128k', '320k', 'flac', 'flac24bit', 'hires', 'atmos', 'atmos_plus', 'master']
@@ -145,8 +175,16 @@ const handleRequest = (context, { requestKey, data }) => {
  */
 export const getUserApiSourceInfo = (info) => {
   const sourceInfo = { sources: {} }
+  // v3：声明过的音源按它自己说的算（只校验合法性）
+  const declared = normalizeSources(declaredSources)
+  const declaredKeys = declared ? Object.keys(declared) : []
+  for (const source of declaredKeys) {
+    sourceInfo.sources[source] = declared[source]
+  }
+  // 没声明的（v2 老脚本）：仍按写死的表过滤
   for (const source of allSources) {
-    const userSource = info.sources[source]
+    if (sourceInfo.sources[source]) continue
+    const userSource = info.sources?.[source]
     if (!userSource || userSource.type !== 'music') continue
     const qualitys = supportQualitys[source]
     const actions = supportActions[source]
@@ -295,6 +333,18 @@ const initEnv = (userApi) => {
         }
       })
     },
+    /**
+     * v3：声明这个源支持哪些平台 / 动作 / 音质。
+     * 只做合法性校验，声明什么就是什么（不再按平台猜上限）。
+     */
+    declare(info) {
+      if (isInitedApi) return Promise.reject(new Error('Script is inited'))
+      const sources = normalizeSources(info?.sources)
+      if (!sources) return Promise.reject(new Error('Invalid source declaration'))
+      declaredSources = sources
+      return Promise.resolve()
+    },
+
     on(eventName, handler) {
       if (!eventNames.includes(eventName)) return Promise.reject(new Error('The event is not supported: ' + eventName))
       switch (eventName) {
@@ -357,7 +407,7 @@ const initEnv = (userApi) => {
       homepage: userApi.homepage,
       rawScript: userApi.script,
     },
-    version: '2.0.0',
+    version: '3.0.0',
     env: 'desktop',
     // removeEvent(eventName, handler) {
     //   if (!eventNames.includes(eventName)) return Promise.reject(new Error('The event is not supported: ' + eventName))
